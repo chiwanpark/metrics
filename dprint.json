@@ -1,0 +1,33 @@
+{
+	"lineWidth": 100,
+	"useTabs": true,
+	"typescript": {
+		"quoteStyle": "preferDouble",
+		"trailingCommas": "never"
+	},
+	"json": {},
+	"markdown": {
+		"textWrap": "never"
+	},
+	"markup": {
+		"scriptIndent": true,
+		"styleIndent": true
+	},
+	"malva": {},
+	"yaml": {},
+	"excludes": [
+		"**/node_modules",
+		".svelte-kit",
+		".wrangler",
+		"worker-configuration.d.ts",
+		"pnpm-lock.yaml"
+	],
+	"plugins": [
+		"npm:@dprint/typescript@0.104.0",
+		"npm:@dprint/json@0.28.2",
+		"npm:@dprint/markdown@0.30.2",
+		"npm:dprint-plugin-markup@0.28.0",
+		"npm:dprint-plugin-malva@0.16.1",
+		"npm:dprint-plugin-yaml@0.6.0"
+	]
+}
