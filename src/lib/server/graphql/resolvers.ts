@@ -1,5 +1,4 @@
 import type { GraphQLFieldResolver } from "graphql";
-import { findUserById, type User } from "../auth";
 import { fromGlobalId, toGlobalId } from "../global-id";
 import { isJsonObject, parseLooseJson } from "../loose-json";
 import {
@@ -24,7 +23,6 @@ import {
 
 export interface Context {
 	db: D1Database;
-	user: User;
 	entityName: string;
 }
 
@@ -251,7 +249,7 @@ const readLogLineConnection = async (run: RunRow, args: LogLinesArgs, context: C
 };
 
 const query = {
-	viewer: (_source: unknown, _args: unknown, context: Context) => context.user,
+	viewer: () => ({}),
 	serverInfo: () => ({ features: SERVER_FEATURES }),
 	entity: (_source: unknown, args: { name?: string | null }, context: Context) =>
 		args.name === context.entityName ? { name: context.entityName } : null,
@@ -284,7 +282,6 @@ const mutation = {
 			context.db,
 			input.modelName || DEFAULT_PROJECT,
 			runName,
-			context.user.id,
 			fields,
 			now
 		);
@@ -364,12 +361,13 @@ const mutation = {
 };
 
 const user = {
-	id: (source: User) => toGlobalId("User", source.id),
-	name: (source: User) => source.username,
-	entity: (_source: User, _args: unknown, context: Context) => context.entityName,
+	id: () => toGlobalId("User", 1),
+	name: (_source: unknown, _args: unknown, context: Context) => context.entityName,
+	username: (_source: unknown, _args: unknown, context: Context) => context.entityName,
+	entity: (_source: unknown, _args: unknown, context: Context) => context.entityName,
 	admin: () => false,
 	flags: () => "{}",
-	teams: (_source: User, _args: unknown, context: Context) => ({
+	teams: (_source: unknown, _args: unknown, context: Context) => ({
 		edges: [{ node: { name: context.entityName } }]
 	})
 };
@@ -404,8 +402,7 @@ const run = {
 	stopped: () => false,
 	project: (source: RunRow, _args: unknown, context: Context) =>
 		findProject(context.db, source.projectName),
-	user: (source: RunRow, _args: unknown, context: Context) =>
-		source.userId === null ? null : findUserById(context.db, source.userId),
+	user: () => ({}),
 	logLines: (source: RunRow, args: LogLinesArgs, context: Context) =>
 		readLogLineConnection(source, args, context),
 	historyTail: async (source: RunRow, _args: unknown, context: Context) =>

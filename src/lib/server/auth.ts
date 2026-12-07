@@ -1,9 +1,3 @@
-export interface User {
-	id: number;
-	username: string;
-	email: string | null;
-}
-
 export const hashApiKey = async (apiKey: string): Promise<string> => {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(apiKey));
 	return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -29,20 +23,14 @@ const readApiKey = (request: Request): string | null => {
 	return apiKey || null;
 };
 
-export const findUserById = (db: D1Database, id: number): Promise<User | null> =>
-	db.prepare("SELECT id, username, email FROM users WHERE id = ?").bind(id).first<User>();
-
-export const authenticate = async (db: D1Database, request: Request): Promise<User | null> => {
+export const authenticate = async (db: D1Database, request: Request): Promise<boolean> => {
 	const apiKey = readApiKey(request);
 	if (!apiKey) {
-		return null;
+		return false;
 	}
-	return db
-		.prepare(
-			`SELECT u.id, u.username, u.email
-			FROM api_keys k JOIN users u ON u.id = k.user_id
-			WHERE k.key_hash = ?`
-		)
+	const row = await db
+		.prepare("SELECT 1 AS found FROM api_keys WHERE key_hash = ?")
 		.bind(await hashApiKey(apiKey))
-		.first<User>();
+		.first<{ found: number }>();
+	return row !== null;
 };

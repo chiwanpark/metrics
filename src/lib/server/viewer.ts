@@ -13,7 +13,6 @@ import type {
 	RunListItem,
 	RunMeta
 } from "../types";
-import { findUserById } from "./auth";
 import { isJsonObject, parseJsonWithNonFinite } from "./loose-json";
 import { findProject, findRun, type LineStream, LOG_SELECT, type RunRow, runState } from "./runs";
 
@@ -124,12 +123,12 @@ export const listRuns = async (
 	const page = Math.min(query.page, pages);
 	const { results } = await db
 		.prepare(
-			`SELECT r.name, r.display_name AS displayName, r.state, u.username,
+			`SELECT r.name, r.display_name AS displayName, r.state,
 				r.created_at AS createdAt, r.updated_at AS updatedAt, r.heartbeat_at AS heartbeatAt,
 				r.tags, r.group_name AS groupName, r.job_type AS jobType,
 				r.history_line_count AS historyLineCount, r.events_line_count AS eventsLineCount,
 				r.log_line_count AS logLineCount
-			FROM runs r LEFT JOIN users u ON u.id = r.user_id
+			FROM runs r
 			WHERE r.project_id = ?
 			ORDER BY r.created_at DESC, r.id DESC
 			LIMIT ? OFFSET ?`
@@ -149,17 +148,11 @@ export const listRuns = async (
 	};
 };
 
-const toRunMeta = (
-	run: RunRow,
-	username: string | null,
-	rewinds: RewindItem[],
-	now: number
-): RunMeta => ({
+const toRunMeta = (run: RunRow, rewinds: RewindItem[], now: number): RunMeta => ({
 	id: run.id,
 	name: run.name,
 	displayName: run.displayName,
 	state: runState(run, now),
-	username,
 	createdAt: run.createdAt,
 	updatedAt: run.updatedAt,
 	heartbeatAt: run.heartbeatAt,
@@ -190,18 +183,15 @@ export const readRunDetails = async (
 	if (!run) {
 		return null;
 	}
-	const [user, rewinds] = await Promise.all([
-		run.userId === null ? null : findUserById(db, run.userId),
-		db
-			.prepare(
-				`SELECT id, step, created_at AS createdAt FROM run_rewinds
-				WHERE run_id = ? ORDER BY id`
-			)
-			.bind(run.id)
-			.all<RewindItem>()
-	]);
+	const rewinds = await db
+		.prepare(
+			`SELECT id, step, created_at AS createdAt FROM run_rewinds
+			WHERE run_id = ? ORDER BY id`
+		)
+		.bind(run.id)
+		.all<RewindItem>();
 	return {
-		run: toRunMeta(run, user?.username ?? null, rewinds.results, now),
+		run: toRunMeta(run, rewinds.results, now),
 		config: toEntries(unwrapConfig(parseObject(run.config))),
 		summary: toEntries(parseObject(run.summaryMetrics))
 	};

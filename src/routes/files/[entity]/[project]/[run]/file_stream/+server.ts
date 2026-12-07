@@ -10,8 +10,7 @@ const error = (status: number, message: string) => json({ error: message }, { st
 
 export const POST: RequestHandler = async ({ request, params }) => {
 	const db = getDB();
-	const user = await authenticate(db, request);
-	if (!user) {
+	if (!(await authenticate(db, request))) {
 		return error(401, "invalid API key");
 	}
 	if (params.entity !== getEntityName()) {

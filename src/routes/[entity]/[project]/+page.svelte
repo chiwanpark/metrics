@@ -94,7 +94,6 @@
 					</th>
 					<th>State</th>
 					<th>ID</th>
-					<th>User</th>
 					<th>Created</th>
 					<th class="num">Runtime</th>
 					<th class="num">Metrics</th>
@@ -122,7 +121,6 @@
 						</td>
 						<td><StateBadge state={run.state} /></td>
 						<td class="mono muted">{run.name}</td>
-						<td>{run.username ?? ""}</td>
 						<td><Time value={run.createdAt} /></td>
 						<td class="num">{formatDuration(runDuration(run))}</td>
 						<td class="num">

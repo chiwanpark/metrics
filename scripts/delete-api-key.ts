@@ -18,11 +18,7 @@ if (!apiKey || positionals.length > 1) {
 }
 
 const keyHash = createHash("sha256").update(apiKey).digest("hex");
-const sql = [
-	"DELETE FROM api_keys",
-	`WHERE key_hash = '${keyHash}'`,
-	"RETURNING (SELECT username FROM users WHERE id = user_id) AS username"
-].join(" ");
+const sql = `DELETE FROM api_keys WHERE key_hash = '${keyHash}' RETURNING id`;
 
 const output = execFileSync(
 	"pnpm",
@@ -39,10 +35,10 @@ const output = execFileSync(
 	],
 	{ encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }
 );
-const [result] = JSON.parse(output) as { results: { username: string | null }[] }[];
+const [result] = JSON.parse(output) as { results: { id: number }[] }[];
 
 if (result.results.length === 0) {
 	console.error("the API key does not exist");
 	process.exit(1);
 }
-console.log(`Deleted an API key of ${result.results[0].username ?? "an unknown user"}.`);
+console.log(`Deleted the API key ${result.results[0].id}.`);

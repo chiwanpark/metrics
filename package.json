@@ -20,7 +20,6 @@
 		"gen": "wrangler types --include-main-module=false",
 		"create-api-key": "node scripts/create-api-key.ts",
 		"delete-api-key": "node scripts/delete-api-key.ts",
-		"delete-user": "node scripts/delete-user.ts",
 		"db:migrate:local": "wrangler d1 migrations apply DB --local",
 		"db:migrate:remote": "wrangler d1 migrations apply DB --remote",
 		"db:seed:local": "node scripts/seed-dummy-data.ts"
