@@ -23,6 +23,7 @@ const PROJECTS = ["demo-mnist", "demo-llm-finetune", "demo-empty"];
 const MAX_STATEMENT_BYTES = 90_000;
 const MAX_EVENT_LINES = 600;
 const EVENT_INTERVAL_MS = 15_000;
+const LOG_EVERY_STEPS = 25;
 const NOW = Date.now();
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -69,6 +70,14 @@ interface LineRecord {
 	rewound: boolean;
 }
 
+interface LogRecord {
+	segmentId: string;
+	lineNum: number;
+	level: string;
+	timestamp: string;
+	content: string;
+}
+
 let seed = 20_261_207;
 const random = (): number => {
 	seed = (seed + 0x6d2b79f5) | 0;
@@ -84,6 +93,10 @@ const round = (value: number, digits = 6): number => Number(value.toFixed(digits
 const clamp = (value: number, min: number, max: number): number =>
 	Math.min(max, Math.max(min, value));
 const iso = (ms: number): string => new Date(ms).toISOString();
+const logTimestamp = (ms: number): string => iso(ms).replace("Z", "000");
+const ansi = (code: string, text: string): string => `\u001b[${code}m${text}\u001b[0m`;
+const formatMetric = (value: unknown): string =>
+	typeof value === "number" ? String(round(value, 4)) : String(value);
 
 const toJson = (value: unknown): string =>
 	JSON.stringify(
@@ -410,8 +423,45 @@ const runStatements = (spec: RunSpec): string[] => {
 	const currentRows: Metrics[] = [];
 	const rewoundRows: Metrics[] = [];
 	const phaseEnds: { time: number; segmentId: string }[] = [];
+	const logs: LogRecord[] = [];
+	const log = (phase: Phase, time: number, content: string, level = "") =>
+		logs.push({
+			segmentId: phase.segmentId,
+			lineNum: logs.length,
+			level,
+			timestamp: logTimestamp(time),
+			content
+		});
 	let index = 0;
 	for (const phase of phases) {
+		const phaseStart = index === 0 ? start : rowTime(index - 1) + 1000;
+		log(
+			phase,
+			phaseStart,
+			`${ansi("34;1", "wandb")}: Tracking run with wandb version 0.31.0`,
+			"error"
+		);
+		if (phase !== phases[0]) {
+			log(
+				phase,
+				phaseStart + 200,
+				spec.rewind
+					? `Rewinding to step ${phase.from - 1} with lr ${phase.lr}`
+					: `Resuming from checkpoint at step ${phase.from}`
+			);
+		}
+		log(
+			phase,
+			phaseStart + 500,
+			spec.kind === "mnist" ? "Loading dataset mnist..." : "Loading base model example/llm-7b..."
+		);
+		log(
+			phase,
+			phaseStart + 900,
+			"UserWarning: TypedStorage is deprecated. It will be removed in the future.",
+			"error"
+		);
+		let warnedNaN = false;
 		for (let step = phase.from; step < phase.to; step++, index++) {
 			const time = rowTime(index);
 			const row = {
@@ -423,8 +473,47 @@ const runStatements = (spec: RunSpec): string[] => {
 			const rewound = spec.rewind !== undefined && phase === phases[0] && step > spec.rewind.step;
 			(rewound ? rewoundRows : currentRows).push(row);
 			history.push({ segmentId: phase.segmentId, lineNum: step, step, data: toJson(row), rewound });
+			const loss = row["train/loss"];
+			if (typeof loss === "number" && Number.isNaN(loss) && !warnedNaN) {
+				warnedNaN = true;
+				log(phase, time, ansi("33", `WARNING: train/loss is NaN at step ${step}`), "error");
+			}
+			if ((step + 1) % LOG_EVERY_STEPS === 0) {
+				log(
+					phase,
+					time,
+					`step ${step + 1}/${spec.steps} | loss ${formatMetric(loss)} | lr ${
+						formatMetric(row["train/lr"])
+					}`
+				);
+			}
+			const evalKey = spec.kind === "mnist" ? "val/loss" : "eval/loss";
+			if (evalKey in row) {
+				log(
+					phase,
+					time + 100,
+					`${ansi("32", "eval")} step ${step + 1}: loss ${
+						formatMetric(row[evalKey as keyof typeof row])
+					}`
+				);
+			}
 		}
-		phaseEnds.push({ time: rowTime(index - 1), segmentId: phase.segmentId });
+		const phaseEnd = rowTime(index - 1);
+		if (phase === phases.at(-1)) {
+			if (spec.state === "failed") {
+				for (const line of [
+					"Traceback (most recent call last):",
+					'  File "train.py", line 142, in <module>',
+					'    raise RuntimeError("loss is not finite")',
+					ansi("31;1", "RuntimeError: loss is not finite")
+				]) {
+					log(phase, phaseEnd + 200, line, "error");
+				}
+			} else if (spec.state === "finished") {
+				log(phase, phaseEnd + 200, "Training complete.");
+			}
+		}
+		phaseEnds.push({ time: phaseEnd, segmentId: phase.segmentId });
 	}
 
 	const eventCount = clamp(Math.floor((end - start) / EVENT_INTERVAL_MS), 1, MAX_EVENT_LINES);
@@ -453,7 +542,7 @@ const runStatements = (spec: RunSpec): string[] => {
 		`INSERT INTO runs (
 			project_id, name, user_id, display_name, description, notes, state, config,
 			summary_metrics, tags, group_name, job_type, host, program, repo, commit_hash, exit_code,
-			history_line_count, events_line_count, created_at, updated_at, heartbeat_at
+			history_line_count, events_line_count, log_line_count, created_at, updated_at, heartbeat_at
 		) VALUES (
 			(SELECT id FROM projects WHERE name = ${quote(spec.project)}), ${quote(name)},
 			(SELECT id FROM users WHERE username = ${quote(USERNAME)}),
@@ -464,7 +553,7 @@ const runStatements = (spec: RunSpec): string[] => {
 			${quote(JSON.stringify(spec.tags))}, ${quote(spec.group ?? null)},
 			${quote(spec.jobType ?? null)}, ${quote(HOST[spec.kind])}, 'train.py',
 			${quote(`git@github.com:example/${spec.kind}.git`)}, ${quote(randomHex(40))},
-			${quote(spec.exitCode)}, ${spec.steps}, ${eventCount},
+			${quote(spec.exitCode)}, ${spec.steps}, ${eventCount}, ${logs.length},
 			${quote(iso(start))}, ${quote(iso(end))}, ${quote(iso(end))}
 		);`
 	];
@@ -505,6 +594,17 @@ const runStatements = (spec: RunSpec): string[] => {
 			events.map((line) => `(${quote(line.segmentId)}, ${line.lineNum}, ${quote(line.data)})`)
 		)
 	);
+	statements.push(
+		...chunkInserts(
+			`INSERT INTO run_logs (run_id, segment_id, line_num, level, label, timestamp, content)
+			SELECT ${runId}, column1, column2, column3, '', column4, column5 FROM (VALUES\n`,
+			logs.map((line) =>
+				`(${quote(line.segmentId)}, ${line.lineNum}, ${quote(line.level)}, ${
+					quote(line.timestamp)
+				}, ${quote(line.content)})`
+			)
+		)
+	);
 	return statements;
 };
 
@@ -514,6 +614,7 @@ const demoRuns = `SELECT r.id FROM runs r JOIN projects p ON p.id = r.project_id
 const statements = [
 	`DELETE FROM run_history WHERE run_id IN (${demoRuns});`,
 	`DELETE FROM run_events WHERE run_id IN (${demoRuns});`,
+	`DELETE FROM run_logs WHERE run_id IN (${demoRuns});`,
 	`DELETE FROM run_rewinds WHERE run_id IN (${demoRuns});`,
 	`DELETE FROM runs WHERE id IN (${demoRuns});`,
 	`DELETE FROM projects WHERE name IN (${projectList});`

@@ -7,12 +7,21 @@
 		pages,
 		size,
 		total,
-		unit
-	}: { page: number; pages: number; size: number; total: number; unit: string } = $props();
+		unit,
+		defaultPage = 1
+	}: {
+		page: number;
+		pages: number;
+		size: number;
+		total: number;
+		unit: string;
+		defaultPage?: number;
+	} = $props();
 
 	const first = $derived(total === 0 ? 0 : (page - 1) * size + 1);
 	const last = $derived(Math.min(page * size, total));
-	const href = (target: number) => withParams(current.url, { page: target === 1 ? null : target });
+	const href = (target: number) =>
+		withParams(current.url, { page: target === defaultPage ? null : target });
 </script>
 
 <nav class="pager" aria-label="Pagination">

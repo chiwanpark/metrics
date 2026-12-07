@@ -20,6 +20,7 @@ export interface RunListItem {
 	jobType: string | null;
 	historyLineCount: number;
 	eventsLineCount: number;
+	logLineCount: number;
 }
 
 export interface RewindItem {
@@ -47,6 +48,19 @@ export interface LineRow {
 	rewindId: number | null;
 	values: Record<string, unknown> | null;
 	raw: string | null;
+}
+
+export type LogStream = "all" | "stdout" | "stderr";
+
+export const LOG_STREAMS: LogStream[] = ["all", "stdout", "stderr"];
+
+export interface LogRow {
+	lineNum: number;
+	segmentId: string;
+	level: string;
+	label: string;
+	timestamp: string | null;
+	content: string;
 }
 
 export interface Paged<T> {

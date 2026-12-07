@@ -48,17 +48,19 @@ pnpm db:migrate:local
 pnpm db:seed:local
 ```
 
-The script writes the projects `demo-mnist`, `demo-llm-finetune`, and `demo-empty`, and a user `demo`. The runs include all run states, `NaN` and `Infinity` values, a resumed run with two segments, and a rewound run. Each time you run the script, it replaces the earlier dummy data. The `running` run shows as `crashed` 5 minutes after you run the script.
+The script writes the projects `demo-mnist`, `demo-llm-finetune`, and `demo-empty`, and a user `demo`. The runs include all run states, `NaN` and `Infinity` values, console logs with stderr lines and ANSI colors, a resumed run with two segments, and a rewound run. Each time you run the script, it replaces the earlier dummy data. The `running` run shows as `crashed` 5 minutes after you run the script.
 
 To remove the dummy data, run `pnpm db:seed:local --clean`.
 
 ## Viewer
 
-Open `http://localhost:5173/` after `pnpm dev`. The viewer uses the same URLs as W&B run links: `/<entity>/<project>` shows the runs of a project, and `/<entity>/<project>/runs/<run>` shows a run. A run page has four tabs: Overview (metadata, config, and summary), Charts, Metrics (the rows from `run.log()`), and System (the system metrics). The viewer does not require an API key.
+Open `http://localhost:5173/` after `pnpm dev`. The viewer uses the same URLs as W&B run links: `/<entity>/<project>` shows the runs of a project, and `/<entity>/<project>/runs/<run>` shows a run. A run page has five tabs: Overview (metadata, config, and summary), Charts, Logs (the stdout and stderr of the run), Metrics (the rows from `run.log()`), and System (the system metrics). The viewer does not require an API key.
 
 The Charts tab shows a line chart for each numeric metric, grouped in sections by the prefix before the first `/`, and a System section for the system metrics. Keys that differ only in a number segment, such as `system.gpu.0.gpu` and `system.gpu.1.gpu`, share one chart. A run with more than 500 metric lines or 250 system metric lines is sampled: each point is the mean of a range of lines, and a band shows the min and max of the metric values. Drag across a chart to zoom in, and double-click to zoom out. The hover position and zoom apply to all charts of the metrics or of the system metrics.
 
 The X-axis toggle selects Step or Wall time. With Step, the metric charts use `_step` and the system charts use `_runtime`. With Wall time, all charts use `_timestamp`, and the hover position and zoom apply to all charts together. The browser keeps the selection.
+
+The Logs tab shows the last page of the console output by default and scrolls to the end. Lines from stderr have a red mark, and ANSI colors show as colors. You can search the lines (not case-sensitive), show only stdout or stderr, and hide the timestamps. The browser keeps the timestamp selection.
 
 ## Entity and API keys
 
@@ -76,6 +78,10 @@ pnpm create-api-key <username> [--email <email>] [--remote]
 export WANDB_BASE_URL=http://localhost:5173
 export WANDB_API_KEY=<api key>
 ```
+
+### Console logs
+
+The SDK sends the stdout and stderr of a run to the server. A resumed run adds its lines after the earlier lines, and a rewind keeps all lines. The `logLines` field of a run in GraphQL returns the lines with cursor pagination (`first` and `after`, or `last` and `before`), as the `RunConsoleLogPage` and `RunConsoleLogTail` operations of the SDK use it. One request returns at most 10,000 lines.
 
 ### Resuming and rewinding runs
 

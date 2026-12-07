@@ -35,6 +35,7 @@
 					<th class="num">Runtime</th>
 					<th class="num">Metrics</th>
 					<th class="num">System</th>
+					<th class="num">Logs</th>
 					<th>Group</th>
 					<th>Job Type</th>
 					<th>Tags</th>
@@ -57,6 +58,9 @@
 						</td>
 						<td class="num">
 							<a href="{href}/system">{run.eventsLineCount.toLocaleString("en-US")}</a>
+						</td>
+						<td class="num">
+							<a href="{href}/logs">{run.logLineCount.toLocaleString("en-US")}</a>
 						</td>
 						<td>{run.groupName ?? ""}</td>
 						<td>{run.jobType ?? ""}</td>

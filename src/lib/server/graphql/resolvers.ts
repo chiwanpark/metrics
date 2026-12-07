@@ -6,8 +6,11 @@ import {
 	findProject,
 	findRun,
 	findRunById,
+	type LogLineRow,
+	type LogPosition,
 	type ProjectRow,
 	readLineTail,
+	readLogLines,
 	rewindRun,
 	type RunFields,
 	type RunRow,
@@ -72,9 +75,18 @@ interface RewindRunInput {
 	clientMutationId?: string | null;
 }
 
+interface LogLinesArgs {
+	after?: string | null;
+	before?: string | null;
+	first?: number | null;
+	last?: number | null;
+}
+
 const DEFAULT_PROJECT = "uncategorized";
 const REWIND_METRIC = "_step";
 const TAIL_LINES = 10;
+const MAX_LOG_LINES = 10_000;
+const SERVER_FEATURES = [{ name: "STRUCTURED_CONSOLE_LOGS", isEnabled: true }];
 const RUN_NAME_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 const generateRunName = (): string =>
@@ -153,9 +165,81 @@ const findProjectForEntity = (
 	return findProject(context.db, args.name);
 };
 
+const toLogCursor = (row: LogPosition): string =>
+	btoa(JSON.stringify([row.lineNum, row.segmentId]));
+
+const fromLogCursor = (cursor: string | null | undefined, field: string): LogPosition | null => {
+	if (cursor === null || cursor === undefined) {
+		return null;
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(atob(cursor));
+	} catch {
+		parsed = null;
+	}
+	if (
+		!Array.isArray(parsed)
+		|| parsed.length !== 2
+		|| !Number.isSafeInteger(parsed[0])
+		|| typeof parsed[1] !== "string"
+	) {
+		throw new UserError(`${field} is not a valid cursor`);
+	}
+	return { lineNum: parsed[0] as number, segmentId: parsed[1] };
+};
+
+const checkCount = (value: number | null | undefined, field: string): number | null => {
+	if (value === null || value === undefined) {
+		return null;
+	}
+	if (value < 0) {
+		throw new UserError(`${field} must not be negative`);
+	}
+	return Math.min(value, MAX_LOG_LINES);
+};
+
+const readLogLineConnection = async (run: RunRow, args: LogLinesArgs, context: Context) => {
+	const first = checkCount(args.first, "first");
+	const last = checkCount(args.last, "last");
+	if (first !== null && last !== null) {
+		throw new UserError("cannot combine first and last");
+	}
+	const after = fromLogCursor(args.after, "after");
+	const before = fromLogCursor(args.before, "before");
+	const fromEnd = last !== null;
+	const limit = last ?? first ?? MAX_LOG_LINES;
+	const { rows, hasMore } = await readLogLines(context.db, run.id, {
+		after,
+		before,
+		limit,
+		fromEnd
+	});
+	const edges = rows.map((row: LogLineRow) => ({
+		cursor: toLogCursor(row),
+		node: {
+			id: btoa(`LogLine:${run.id}:${row.lineNum}:${row.segmentId}`),
+			number: row.lineNum,
+			line: row.content,
+			level: row.level,
+			label: row.label,
+			timestamp: row.timestamp
+		}
+	}));
+	return {
+		edges,
+		pageInfo: {
+			startCursor: edges.at(0)?.cursor ?? null,
+			endCursor: edges.at(-1)?.cursor ?? null,
+			hasNextPage: fromEnd ? before !== null : hasMore,
+			hasPreviousPage: fromEnd ? hasMore : after !== null
+		}
+	};
+};
+
 const query = {
 	viewer: (_source: unknown, _args: unknown, context: Context) => context.user,
-	serverInfo: () => ({ features: [] }),
+	serverInfo: () => ({ features: SERVER_FEATURES }),
 	entity: (_source: unknown, args: { name?: string | null }, context: Context) =>
 		args.name === context.entityName ? { name: context.entityName } : null,
 	project: (_source: unknown, args: ProjectArgs, context: Context) =>
@@ -279,7 +363,8 @@ const run = {
 		findProject(context.db, source.projectName),
 	user: (source: RunRow, _args: unknown, context: Context) =>
 		source.userId === null ? null : findUserById(context.db, source.userId),
-	logLineCount: () => 0,
+	logLines: (source: RunRow, args: LogLinesArgs, context: Context) =>
+		readLogLineConnection(source, args, context),
 	historyTail: async (source: RunRow, _args: unknown, context: Context) =>
 		JSON.stringify(await readLineTail(context.db, "history", source.id, TAIL_LINES)),
 	eventsTail: async (source: RunRow, _args: unknown, context: Context) =>
