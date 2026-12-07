@@ -19,7 +19,9 @@
 		}
 	],
 	"vars": {
-		"ENTITY_NAME": "default"
+		"ENTITY_NAME": "default",
+		"ACCESS_TEAM_DOMAIN": "",
+		"ACCESS_AUD": ""
 	},
 	"workers_dev": true,
 	"preview_urls": true
