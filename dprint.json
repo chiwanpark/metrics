@@ -14,7 +14,9 @@
 		"styleIndent": true
 	},
 	"malva": {},
-	"yaml": {},
+	"yaml": {
+		"indentBlockSequenceInMap": false
+	},
 	"excludes": [
 		"**/node_modules",
 		".svelte-kit",

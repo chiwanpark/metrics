@@ -37,7 +37,7 @@ pnpm db:migrate:local
 pnpm db:migrate:remote
 ```
 
-Set `database_id` in `wrangler.jsonc` to the ID printed by `d1 create`, and run `pnpm gen` after changing bindings to regenerate `worker-configuration.d.ts`.
+Run `pnpm gen` after changing bindings to regenerate `worker-configuration.d.ts`. The repository keeps a placeholder `database_id` in `wrangler.jsonc`. To run remote commands from your computer, set `database_id` to the ID printed by `d1 create`, but do not commit it.
 
 ### Dummy data
 
@@ -114,9 +114,47 @@ The server keeps the IDs of deleted runs in `deleted_runs`, as W&B does. You can
 
 ## Deployment
 
+GitHub Actions deploys each published release to Cloudflare. The repository is public, so it does not keep the D1 database ID or the Cloudflare Access settings. The Deploy workflow gets them from secrets.
+
+You can also deploy from your computer. Set `database_id` in `wrangler.jsonc` first, and do not commit it:
+
 ```sh
+pnpm db:migrate:remote
 pnpm run deploy --var ACCESS_TEAM_DOMAIN:<team domain> --var ACCESS_AUD:<AUD tag>
 ```
+
+### Releases
+
+Versions follow [Semantic Versioning](https://semver.org), and the version is in `package.json`. The commit messages decide the next version, as [Conventional Commits](https://www.conventionalcommits.org) define. While the version is 0.x, `fix` and `perf` commits increase the patch version, and `feat` commits and breaking changes increase the minor version. Other commits do not make a release.
+
+1. When you push to `main`, the Release workflow (`.github/workflows/release.yaml`) runs `scripts/release-version.sh`. The script uses [git-cliff](https://git-cliff.org) with `cliff.toml` to find the next version. It sets the version in `package.json` and adds a section for it to `CHANGELOG.md`. The workflow then opens or updates the pull request `chore(release): v<version>` on the branch `release-next`.
+2. When you merge this pull request, the Release workflow runs the checks and the build. Then it creates a draft GitHub release `v<version>` with the section of `CHANGELOG.md` as its notes.
+3. When you publish the draft release, GitHub creates the tag `v<version>`. The Deploy workflow (`.github/workflows/deploy.yaml`) then builds the tag, applies the D1 migrations to the remote database, and deploys the Worker.
+
+To write the changelog of the next version yourself, put a list under `## Unreleased` in `CHANGELOG.md`. If this list is empty, git-cliff writes the section from the commit messages.
+
+To publish a draft release from the command line:
+
+```sh
+gh release edit v<version> --draft=false --latest
+```
+
+To deploy a release again, for example after a failed deployment, run the Deploy workflow manually with the release tag:
+
+```sh
+gh workflow run deploy.yaml -f tag=v<version>
+```
+
+The Deploy workflow uses the GitHub environment `production`. Add these secrets to the environment or to the repository. Use secrets, not variables, because GitHub shows the logs of a public repository to everyone and masks only secrets:
+
+- `CLOUDFLARE_API_TOKEN`: an API token with the permissions Account › Workers Scripts › Edit and Account › D1 › Edit. Make the token from the "Edit Cloudflare Workers" template and add the D1 permission.
+- `CLOUDFLARE_ACCOUNT_ID`: the ID of your Cloudflare account.
+- `D1_DATABASE_ID`: the ID of the D1 database. The workflow writes it into `wrangler.jsonc` in place of the placeholder before the migrations and the deployment.
+- `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`: the Cloudflare Access settings (see [Cloudflare Access](#cloudflare-access)). The workflow gives them to `wrangler deploy` with `--var`.
+
+If one of the last three secrets is missing, the Deploy workflow stops before it changes the database or the Worker.
+
+The Release workflow opens pull requests with `GITHUB_TOKEN`. In the repository settings, under Actions › General › Workflow permissions, select "Allow GitHub Actions to create and approve pull requests".
 
 ### Cloudflare Access
 
@@ -126,7 +164,7 @@ To set up Cloudflare Access:
 
 1. In Cloudflare One, create a self-hosted Access application for the hostname of the Worker. Add an Allow policy for the users of the viewer.
 2. Create a second self-hosted Access application with the destinations `<hostname>/graphql`, `<hostname>/files/*`, and `<hostname>/sdk/*`. Add a Bypass policy that includes Everyone. Access uses the application with the most specific path, so the SDK can send requests to these paths without a sign-in.
-3. Give your team domain (for example `<team>.cloudflareaccess.com`) and the Application Audience (AUD) tag of the first application to `wrangler deploy` with `--var`, as the command above shows. Keep the empty values in `wrangler.jsonc`, because the repository is public.
+3. Set the secret `ACCESS_TEAM_DOMAIN` to your team domain (for example `<team>.cloudflareaccess.com`), and set the secret `ACCESS_AUD` to the Application Audience (AUD) tag of the first application. Keep the empty values in `wrangler.jsonc`.
 
 For each viewer request, the Worker checks the signature, the issuer, the audience, and the expiry time of the token in the `Cf-Access-Jwt-Assertion` header. If the token is missing or not valid, the Worker returns 403. Thus a request that does not go through the Access application, for example to a `workers.dev` URL or a preview URL, cannot open the viewer. Add these hostnames to the Access applications if you use them.
 
