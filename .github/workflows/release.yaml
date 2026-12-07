@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version pull request
+    if: github.repository == 'chiwanpark/metrics'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: git-cliff
+    - name: Prepare the next version
+      id: next
+      run: |
+        version=$(scripts/release-version.sh)
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        if [ -n "$version" ]; then
+          {
+            echo "Merging this pull request releases v$version. The Release workflow then checks the build and creates a draft GitHub release; publish the draft to create the tag and deploy to Cloudflare."
+            echo
+            awk -v version="$version" '
+              $0 == "## " version { found = 1; next }
+              found && /^## / { exit }
+              found { print }
+            ' CHANGELOG.md
+          } > "$RUNNER_TEMP/pr-body.md"
+        fi
+    - name: Open or update version pull request
+      if: steps.next.outputs.version != ''
+      uses: peter-evans/create-pull-request@v8
+      with:
+        branch: release-next
+        delete-branch: true
+        commit-message: "chore(release): v${{ steps.next.outputs.version }}"
+        title: "chore(release): v${{ steps.next.outputs.version }}"
+        body-path: ${{ runner.temp }}/pr-body.md
+
+  state:
+    name: Resolve release state
+    needs: version
+    if: github.repository == 'chiwanpark/metrics'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.state.outputs.version }}
+      action: ${{ steps.state.outputs.action }}
+    steps:
+    - uses: actions/checkout@v7
+    - id: state
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        version=$(node -p 'require("./package.json").version')
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        if ! grep -qxF "## $version" CHANGELOG.md; then
+          echo "Version $version has no section in CHANGELOG.md, so it is not a release."
+          echo "action=none" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        release=$(gh release view "v$version" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo missing)
+        if [ "$release" = missing ]; then
+          echo "Version $version has no release yet, creating a draft."
+          echo "action=draft" >> "$GITHUB_OUTPUT"
+        else
+          echo "Nothing to do for version $version (GitHub release: $release)."
+          echo "action=none" >> "$GITHUB_OUTPUT"
+        fi
+
+  check:
+    name: Check
+    needs: state
+    if: needs.state.outputs.action == 'draft'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: pnpm/setup@v3
+      with:
+        runtime: node@24
+        require-lockfile: true
+    - run: pnpm check
+    - run: pnpm lint
+    - run: pnpm fmt:check
+    - run: pnpm build
+
+  draft:
+    name: Draft GitHub release
+    needs: [state, check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v7
+    - name: Create draft GitHub release
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VERSION: ${{ needs.state.outputs.version }}
+      run: |
+        awk -v version="$VERSION" '
+          $0 == "## " version { found = 1; next }
+          found && /^## / { exit }
+          found { print }
+        ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+        if [ -s "$RUNNER_TEMP/release-notes.md" ]; then
+          notes=(--notes-file "$RUNNER_TEMP/release-notes.md")
+        else
+          notes=(--generate-notes)
+        fi
+        gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "v$VERSION" "${notes[@]}"
+        {
+          echo "Version $VERSION is drafted. Publish the release to create the v$VERSION tag and deploy it to Cloudflare:"
+          echo
+          echo '```sh'
+          echo "gh release edit v$VERSION --draft=false --latest"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
