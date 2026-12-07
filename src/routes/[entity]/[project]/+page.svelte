@@ -27,16 +27,16 @@
 		<table class="grid">
 			<thead>
 				<tr>
-					<th class="pin">Run</th>
+					<th class="pin">Name</th>
 					<th>State</th>
 					<th>ID</th>
 					<th>User</th>
 					<th>Created</th>
-					<th class="num">Duration</th>
+					<th class="num">Runtime</th>
 					<th class="num">History</th>
-					<th class="num">Events</th>
+					<th class="num">System</th>
 					<th>Group</th>
-					<th>Job type</th>
+					<th>Job Type</th>
 					<th>Tags</th>
 				</tr>
 			</thead>
@@ -56,7 +56,7 @@
 							<a href="{href}/history">{run.historyLineCount.toLocaleString("en-US")}</a>
 						</td>
 						<td class="num">
-							<a href="{href}/events">{run.eventsLineCount.toLocaleString("en-US")}</a>
+							<a href="{href}/system">{run.eventsLineCount.toLocaleString("en-US")}</a>
 						</td>
 						<td>{run.groupName ?? ""}</td>
 						<td>{run.jobType ?? ""}</td>

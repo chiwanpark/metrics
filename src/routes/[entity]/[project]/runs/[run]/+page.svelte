@@ -5,7 +5,7 @@
 	import type { Entry } from "#lib/types.ts";
 	import type { PageProps } from "./$types";
 
-	let { data }: PageProps = $props();
+	let { data, params }: PageProps = $props();
 
 	let filter = $state("");
 	let internal = $state(false);
@@ -22,12 +22,13 @@
 	]);
 	const info = $derived(
 		[
-			{ label: "Host", value: run.host },
+			{ label: "Run path", value: `${params.entity}/${params.project}/${run.name}` },
+			{ label: "Hostname", value: run.host },
 			{ label: "Program", value: run.program },
-			{ label: "Repository", value: run.repo },
-			{ label: "Commit", value: run.commit },
+			{ label: "Git repository", value: run.repo },
+			{ label: "Git commit", value: run.commit },
 			{ label: "Group", value: run.groupName },
-			{ label: "Job type", value: run.jobType },
+			{ label: "Job Type", value: run.jobType },
 			{ label: "Sweep", value: run.sweepName },
 			{ label: "Exit code", value: run.exitCode === null ? null : String(run.exitCode) }
 		].filter((item) => item.value !== null && item.value !== "")
