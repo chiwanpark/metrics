@@ -11,7 +11,6 @@ export interface RunRow {
 	projectId: number;
 	projectName: string;
 	name: string;
-	userId: number | null;
 	displayName: string | null;
 	description: string | null;
 	notes: string | null;
@@ -111,7 +110,7 @@ type RunSizeCount = Exclude<keyof RunSize, "id">;
 export const CRASH_TIMEOUT_MS = 5 * 60 * 1000;
 
 const RUN_SELECT = `SELECT
-	r.id, r.project_id AS projectId, p.name AS projectName, r.name, r.user_id AS userId,
+	r.id, r.project_id AS projectId, p.name AS projectName, r.name,
 	r.display_name AS displayName, r.description, r.notes, r.state, r.config,
 	r.summary_metrics AS summaryMetrics, r.tags, r.group_name AS groupName, r.job_type AS jobType,
 	r.host, r.program, r.repo, r.commit_hash AS "commit", r.sweep_name AS sweepName,
@@ -261,7 +260,6 @@ export const upsertRun = async (
 	db: D1Database,
 	projectName: string,
 	runName: string,
-	userId: number,
 	fields: RunFields,
 	now: string
 ): Promise<{ run: RunRow; inserted: boolean } | null> => {
@@ -282,16 +280,16 @@ export const upsertRun = async (
 			`INSERT INTO runs (
 				display_name, description, notes, config, summary_metrics, tags, group_name, job_type,
 				host, program, repo, commit_hash, sweep_name, state, updated_at,
-				project_id, name, user_id, created_at
+				project_id, name, created_at
 			) VALUES (
 				?1, ?2, ?3, ?4, ?5, COALESCE(?6, '[]'), ?7, ?8,
 				?9, ?10, ?11, ?12, ?13, COALESCE(?14, 'running'), ?15,
-				?16, ?17, ?18, ?15
+				?16, ?17, ?15
 			)
 			ON CONFLICT (project_id, name) DO UPDATE SET ${RUN_FIELDS_SET}
 			RETURNING id`
 		)
-		.bind(...fieldParams(fields, now), project.id, runName, userId)
+		.bind(...fieldParams(fields, now), project.id, runName)
 		.first<{ id: number }>();
 	if (!row) {
 		throw new Error(`failed to create run ${projectName}/${runName}`);

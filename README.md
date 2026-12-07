@@ -48,7 +48,7 @@ pnpm db:migrate:local
 pnpm db:seed:local
 ```
 
-The script writes the projects `demo-mnist`, `demo-llm-finetune`, and `demo-empty`, and a user `demo`. The runs include all run states, `NaN` and `Infinity` values, console logs with stderr lines and ANSI colors, a resumed run with two segments, and a rewound run. Each time you run the script, it replaces the earlier dummy data. The `running` run shows as `crashed` 5 minutes after you run the script.
+The script writes the projects `demo-mnist`, `demo-llm-finetune`, and `demo-empty`. The runs include all run states, `NaN` and `Infinity` values, console logs with stderr lines and ANSI colors, a resumed run with two segments, and a rewound run. Each time you run the script, it replaces the earlier dummy data. The `running` run shows as `crashed` 5 minutes after you run the script.
 
 To remove the dummy data, run `pnpm db:seed:local --clean`.
 
@@ -64,24 +64,25 @@ The Logs tab shows the last page of the console output by default and scrolls to
 
 To delete a run, click Delete on the run page. To delete more runs of a project, select them in the runs table and click Delete. To delete a project and all its runs, click Delete project on the project page and type the project name. You cannot undo a deletion.
 
-The viewer does not require an API key, so each person who can open the viewer can also delete data.
+The viewer does not require an API key, so each person who can open the viewer can also delete data and create or delete API keys.
 
 ## Entity and API keys
 
-The server has one entity (organization). Set its name in `vars.ENTITY_NAME` in `wrangler.jsonc`. All projects belong to this entity.
+The server has one user and one entity. Set the entity name in `vars.ENTITY_NAME` in `wrangler.jsonc`. All projects belong to this entity. The server also uses this name as the username, for example in `viewer` of GraphQL and in the author of each run.
 
-Create a user and an API key. Add `--remote` to use the remote database:
+All API keys belong to this user. The API keys page (`/api-keys`, the API keys link at the top of the viewer) shows the ID and the creation time of each API key.
+
+- To create an API key, click New API key. The page shows the new key only one time, because the server keeps only a hash of each key. Copy the key before you close the message or open another page.
+- To delete an API key, click Delete in its row. Programs that use the key can no longer send data to the server.
+
+You can also use these commands. Add `--remote` to use the remote database:
 
 ```sh
-pnpm create-api-key <username> [--email <email>] [--remote]
-```
-
-To delete an API key or a user, use these commands. When you delete a user, the server also deletes the API keys of the user. The runs of the user stay, without an author.
-
-```sh
+pnpm create-api-key [--remote]
 pnpm delete-api-key <api key> [--remote]
-pnpm delete-user <username> [--remote]
 ```
+
+The W&B SDK sends the API key as the password of HTTP Basic authentication, with the username `api`. The server ignores the username.
 
 ## Logging runs with the W&B SDK
 

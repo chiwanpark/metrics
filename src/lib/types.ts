@@ -11,7 +11,6 @@ export interface RunListItem {
 	name: string;
 	displayName: string | null;
 	state: string;
-	username: string | null;
 	createdAt: string;
 	updatedAt: string;
 	heartbeatAt: string | null;
@@ -79,4 +78,9 @@ export interface ChartSeries {
 export interface ChartData {
 	stride: number;
 	series: ChartSeries[];
+}
+
+export interface ApiKeyItem {
+	id: number;
+	createdAt: string;
 }

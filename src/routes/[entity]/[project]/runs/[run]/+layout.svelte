@@ -45,7 +45,6 @@
 			<span class="mono muted">{run.name}</span>
 		</div>
 		<div class="meta muted">
-			{#if run.username}<span title="Author">{run.username}</span>{/if}
 			<span title="Start time"><Time value={run.createdAt} /></span>
 			<span title="Duration">{formatDuration(runDuration(run))}</span>
 		</div>

@@ -10,8 +10,7 @@ const error = (status: number, message: string) => json({ errors: [{ message }] 
 
 export const POST: RequestHandler = async ({ request }) => {
 	const db = getDB();
-	const user = await authenticate(db, request);
-	if (!user) {
+	if (!(await authenticate(db, request))) {
 		return error(401, "invalid API key");
 	}
 	let body: unknown;
@@ -23,6 +22,6 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (!isJsonObject(body)) {
 		return error(400, "request body must be a JSON object");
 	}
-	const result = await executeGraphQL(body, { db, user, entityName: getEntityName() });
+	const result = await executeGraphQL(body, { db, entityName: getEntityName() });
 	return json(result.body, { status: result.status });
 };

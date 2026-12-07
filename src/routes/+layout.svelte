@@ -36,6 +36,11 @@
 				{/if}
 			</nav>
 		{/if}
+		<a
+			class="nav"
+			href="/api-keys"
+			aria-current={page.url.pathname === "/api-keys" ? "page" : undefined}
+		>API keys</a>
 	</header>
 	<main>
 		{@render children()}
@@ -89,6 +94,16 @@
 	.sep {
 		flex: none;
 		color: var(--fg-muted);
+	}
+
+	.nav {
+		flex: none;
+		margin-left: auto;
+		color: var(--fg-muted);
+	}
+
+	.nav[aria-current="page"] {
+		color: var(--fg);
 	}
 
 	main {

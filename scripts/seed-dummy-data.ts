@@ -18,7 +18,6 @@ if (positionals.length > 0) {
 	process.exit(1);
 }
 
-const USERNAME = "demo";
 const PROJECTS = ["demo-mnist", "demo-llm-finetune", "demo-empty"];
 const MAX_STATEMENT_BYTES = 90_000;
 const MAX_EVENT_LINES = 600;
@@ -540,12 +539,11 @@ const runStatements = (spec: RunSpec): string[] => {
 	const runId = runIdSql(spec, name);
 	const statements = [
 		`INSERT INTO runs (
-			project_id, name, user_id, display_name, description, notes, state, config,
+			project_id, name, display_name, description, notes, state, config,
 			summary_metrics, tags, group_name, job_type, host, program, repo, commit_hash, exit_code,
 			history_line_count, events_line_count, log_line_count, created_at, updated_at, heartbeat_at
 		) VALUES (
 			(SELECT id FROM projects WHERE name = ${quote(spec.project)}), ${quote(name)},
-			(SELECT id FROM users WHERE username = ${quote(USERNAME)}),
 			${quote(spec.displayName)}, ${quote(spec.description ?? null)},
 			${quote(spec.notes ?? null)}, ${quote(spec.state)},
 			${quote(buildConfig(spec, spec.lr, segments))},
@@ -620,15 +618,8 @@ const statements = [
 	`DELETE FROM projects WHERE name IN (${projectList});`,
 	`DELETE FROM deleted_runs WHERE project_name IN (${projectList});`
 ];
-if (values.clean) {
+if (!values.clean) {
 	statements.push(
-		`DELETE FROM users WHERE username = ${quote(USERNAME)}
-		AND NOT EXISTS (SELECT 1 FROM api_keys WHERE user_id = users.id)
-		AND NOT EXISTS (SELECT 1 FROM runs WHERE user_id = users.id);`
-	);
-} else {
-	statements.push(
-		`INSERT INTO users (username) VALUES (${quote(USERNAME)}) ON CONFLICT (username) DO NOTHING;`,
 		...PROJECTS.map((name, i) => `INSERT INTO projects (name, created_at)
 			VALUES (${quote(name)}, ${quote(iso(NOW - (40 - i) * HOUR))});`),
 		...RUNS.flatMap(runStatements)
