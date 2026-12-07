@@ -270,23 +270,32 @@ const CHART_BUCKET = "line_num / CAST(?2 AS INTEGER)";
 const CHART_DATA = "CASE WHEN json_valid(data, 6) THEN data ELSE '{}' END";
 const CHART_NUMERIC = `j.type IN ('integer', 'real') AND abs(j.value) < 1e308
 	AND substr(j.key, 1, 1) <> '_'`;
+const CHART_TIME = `MIN(json_extract(${CHART_DATA}, '$._timestamp'))`;
 
 const CHART_SQL: Record<LineStream, string> = {
-	history: `WITH buckets AS (
+	history: `WITH xs AS (
+			SELECT ${CHART_BUCKET} AS bucket, ${CHART_TIME} AS time
+			FROM run_history WHERE run_id = ?1 AND rewind_id IS NULL
+			GROUP BY bucket
+		),
+		buckets AS (
 			SELECT j.key AS key, ${CHART_BUCKET} AS bucket, MIN(h.step) AS x,
 				AVG(j.value) AS mean, MIN(j.value) AS lo, MAX(j.value) AS hi
 			FROM run_history h, json_each(${CHART_DATA}) j
 			WHERE h.run_id = ?1 AND h.rewind_id IS NULL AND ${CHART_NUMERIC}
 			GROUP BY j.key, bucket
 		)
-		SELECT key, json_group_array(
-			CASE WHEN lo < hi
-			THEN json_array(x, ${roundSql("mean")}, ${roundSql("lo")}, ${roundSql("hi")})
-			ELSE json_array(x, ${roundSql("mean")}) END
+		SELECT b.key AS key, json_group_array(
+			CASE WHEN b.lo < b.hi
+			THEN json_array(b.x, xs.time, ${roundSql("b.mean")},
+				${roundSql("b.lo")}, ${roundSql("b.hi")})
+			ELSE json_array(b.x, xs.time, ${roundSql("b.mean")}) END
 		) AS points
-		FROM buckets WHERE x IS NOT NULL GROUP BY key`,
+		FROM buckets b LEFT JOIN xs ON xs.bucket = b.bucket
+		WHERE b.x IS NOT NULL GROUP BY b.key`,
 	events: `WITH xs AS (
-			SELECT ${CHART_BUCKET} AS bucket, MIN(json_extract(${CHART_DATA}, '$._runtime')) AS x
+			SELECT ${CHART_BUCKET} AS bucket, MIN(json_extract(${CHART_DATA}, '$._runtime')) AS x,
+				${CHART_TIME} AS time
 			FROM run_events WHERE run_id = ?1
 			GROUP BY bucket
 		),
@@ -296,7 +305,8 @@ const CHART_SQL: Record<LineStream, string> = {
 			WHERE e.run_id = ?1 AND ${CHART_NUMERIC}
 			GROUP BY j.key, bucket
 		)
-		SELECT b.key AS key, json_group_array(json_array(xs.x, ${roundSql("b.mean")})) AS points
+		SELECT b.key AS key,
+			json_group_array(json_array(xs.x, xs.time, ${roundSql("b.mean")})) AS points
 		FROM buckets b JOIN xs ON xs.bucket = b.bucket
 		WHERE xs.x IS NOT NULL GROUP BY b.key`
 };

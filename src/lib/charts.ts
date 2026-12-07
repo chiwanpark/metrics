@@ -3,6 +3,8 @@ import type { ChartData } from "./types";
 
 export type AxisKind = "step" | "runtime";
 
+export type XAxis = "step" | "time";
+
 export interface ChartLine {
 	key: string;
 	label: string;
@@ -32,9 +34,7 @@ const groupCharts = (data: ChartData, axis: AxisKind): ChartSpec[] => {
 		const pattern = series.key.replaceAll(INDEX_SEGMENT, "*");
 		const label = series.key.match(INDEX_SEGMENT)?.join(",") ?? series.key;
 		const lines = groups.get(pattern) ?? [];
-		const points = (JSON.parse(series.points) as number[][]).toSorted(
-			(a, b) => a[0] - b[0]
-		);
+		const points = JSON.parse(series.points) as number[][];
 		lines.push({ key: series.key, label, points });
 		groups.set(pattern, lines);
 	}
@@ -109,4 +109,16 @@ export const formatTick = (value: number): string => {
 		}
 	}
 	return String(Number(value.toPrecision(4)));
+};
+
+const pad2 = (value: number) => String(value).padStart(2, "0");
+
+export const formatTimeTick = (seconds: number, increment: number): string => {
+	const date = new Date(seconds * 1000);
+	const midnight = date.getHours() === 0 && date.getMinutes() === 0 && date.getSeconds() === 0;
+	if (increment >= 86_400 || (midnight && increment >= 60)) {
+		return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+	}
+	const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+	return increment < 60 ? `${time}:${pad2(date.getSeconds())}` : time;
 };
