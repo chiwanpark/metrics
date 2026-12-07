@@ -62,6 +62,10 @@ The X-axis toggle selects Step or Wall time. With Step, the metric charts use `_
 
 The Logs tab shows the last page of the console output by default and scrolls to the end. Lines from stderr have a red mark, and ANSI colors show as colors. You can search the lines (not case-sensitive), show only stdout or stderr, and hide the timestamps. The browser keeps the timestamp selection.
 
+To delete a run, click Delete on the run page. To delete more runs of a project, select them in the runs table and click Delete. To delete a project and all its runs, click Delete project on the project page and type the project name. You cannot undo a deletion.
+
+The viewer does not require an API key, so each person who can open the viewer can also delete data.
+
 ## Entity and API keys
 
 The server has one entity (organization). Set its name in `vars.ENTITY_NAME` in `wrangler.jsonc`. All projects belong to this entity.
@@ -70,6 +74,13 @@ Create a user and an API key. Add `--remote` to use the remote database:
 
 ```sh
 pnpm create-api-key <username> [--email <email>] [--remote]
+```
+
+To delete an API key or a user, use these commands. When you delete a user, the server also deletes the API keys of the user. The runs of the user stay, without an author.
+
+```sh
+pnpm delete-api-key <api key> [--remote]
+pnpm delete-user <username> [--remote]
 ```
 
 ## Logging runs with the W&B SDK
@@ -92,6 +103,13 @@ The SDK sends the stdout and stderr of a run to the server. A resumed run adds i
 Each SDK process writes its rows under its own segment ID, so processes that write to the same run at the same time do not overwrite each other.
 
 A `running` run with no request for 5 minutes shows as `crashed`.
+
+### Deleting runs and projects with the API
+
+- The `deleteRun(input: {id})` mutation deletes a run. It has the same form as the `DeleteRun` operation of `Run.delete()` in `wandb.Api()`. `id` is the `id` of the run in GraphQL. The server ignores `deleteArtifacts`.
+- The `deleteModel(input: {id})` mutation deletes a project and all its runs. `id` is the `id` of the project in GraphQL.
+
+The server keeps the IDs of deleted runs in `deleted_runs`, as W&B does. You cannot use the ID of a deleted run again in the same project: `wandb.init(id=...)` fails with an error. Thus an SDK process that writes to a run that you delete cannot make the run again. The process stops the upload and continues to train.
 
 ## Deployment
 

@@ -3,7 +3,10 @@ import { findUserById, type User } from "../auth";
 import { fromGlobalId, toGlobalId } from "../global-id";
 import { isJsonObject, parseLooseJson } from "../loose-json";
 import {
+	deleteProject,
+	deleteRun,
 	findProject,
+	findProjectById,
 	findRun,
 	findRunById,
 	type LogLineRow,
@@ -72,6 +75,16 @@ interface RewindRunInput {
 	projectName?: string | null;
 	metricName: string;
 	metricValue: number;
+	clientMutationId?: string | null;
+}
+
+interface DeleteRunInput {
+	id: string;
+	clientMutationId?: string | null;
+}
+
+interface DeleteModelInput {
+	id: string;
 	clientMutationId?: string | null;
 }
 
@@ -266,15 +279,25 @@ const mutation = {
 				clientMutationId: input.clientMutationId
 			};
 		}
-		const { run, inserted } = await upsertRun(
+		const runName = input.name || generateRunName();
+		const upserted = await upsertRun(
 			context.db,
 			input.modelName || DEFAULT_PROJECT,
-			input.name || generateRunName(),
+			runName,
 			context.user.id,
 			fields,
 			now
 		);
-		return { bucket: run, inserted, clientMutationId: input.clientMutationId };
+		if (!upserted) {
+			throw new UserError(
+				`run ${runName} was previously created and deleted; use a different run ID`
+			);
+		}
+		return {
+			bucket: upserted.run,
+			inserted: upserted.inserted,
+			clientMutationId: input.clientMutationId
+		};
 	},
 	createRunFiles: async (
 		_source: unknown,
@@ -317,6 +340,26 @@ const mutation = {
 			),
 			clientMutationId: input.clientMutationId
 		};
+	},
+	deleteRun: async (_source: unknown, args: { input: DeleteRunInput }, context: Context) => {
+		const { input } = args;
+		const runId = fromGlobalId("Run", input.id);
+		const existing = runId === null ? null : await findRunById(context.db, runId);
+		if (!existing) {
+			throw new UserError(`run ${input.id} does not exist`);
+		}
+		await deleteRun(context.db, existing.id, new Date().toISOString());
+		return { clientMutationId: input.clientMutationId };
+	},
+	deleteModel: async (_source: unknown, args: { input: DeleteModelInput }, context: Context) => {
+		const { input } = args;
+		const projectId = fromGlobalId("Project", input.id);
+		const existing = projectId === null ? null : await findProjectById(context.db, projectId);
+		if (!existing) {
+			throw new UserError(`project ${input.id} does not exist`);
+		}
+		await deleteProject(context.db, existing.id, new Date().toISOString());
+		return { success: true, clientMutationId: input.clientMutationId };
 	}
 };
 

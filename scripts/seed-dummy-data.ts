@@ -617,7 +617,8 @@ const statements = [
 	`DELETE FROM run_logs WHERE run_id IN (${demoRuns});`,
 	`DELETE FROM run_rewinds WHERE run_id IN (${demoRuns});`,
 	`DELETE FROM runs WHERE id IN (${demoRuns});`,
-	`DELETE FROM projects WHERE name IN (${projectList});`
+	`DELETE FROM projects WHERE name IN (${projectList});`,
+	`DELETE FROM deleted_runs WHERE project_name IN (${projectList});`
 ];
 if (values.clean) {
 	statements.push(
