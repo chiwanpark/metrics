@@ -14,7 +14,7 @@
 	const tabs = $derived([
 		{ href: base, label: "Overview", count: null },
 		{ href: `${base}/charts`, label: "Charts", count: null },
-		{ href: `${base}/logs`, label: "Logs", count: run.historyLineCount },
+		{ href: `${base}/history`, label: "History", count: run.historyLineCount },
 		{ href: `${base}/events`, label: "Events", count: run.eventsLineCount }
 	]);
 

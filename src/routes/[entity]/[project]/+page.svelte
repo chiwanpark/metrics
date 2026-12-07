@@ -33,7 +33,7 @@
 					<th>User</th>
 					<th>Created</th>
 					<th class="num">Duration</th>
-					<th class="num">Logs</th>
+					<th class="num">History</th>
 					<th class="num">Events</th>
 					<th>Group</th>
 					<th>Job type</th>
@@ -53,7 +53,7 @@
 						<td><Time value={run.createdAt} /></td>
 						<td class="num">{formatDuration(runDuration(run))}</td>
 						<td class="num">
-							<a href="{href}/logs">{run.historyLineCount.toLocaleString("en-US")}</a>
+							<a href="{href}/history">{run.historyLineCount.toLocaleString("en-US")}</a>
 						</td>
 						<td class="num">
 							<a href="{href}/events">{run.eventsLineCount.toLocaleString("en-US")}</a>
