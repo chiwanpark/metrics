@@ -1,0 +1,336 @@
+<script module lang="ts">
+	const PALETTE = [
+		"#3b82f6",
+		"#ef4444",
+		"#10b981",
+		"#f59e0b",
+		"#8b5cf6",
+		"#ec4899",
+		"#14b8a6",
+		"#f97316",
+		"#6366f1",
+		"#84cc16"
+	];
+
+	const STEP_INCREMENTS = Array.from({ length: 13 }, (_, power) => 10 ** power).flatMap((
+		scale
+	) => [scale, scale * 2, scale * 5]);
+
+	const RUNTIME_INCREMENTS = [
+		1,
+		2,
+		5,
+		10,
+		15,
+		30,
+		60,
+		120,
+		300,
+		600,
+		900,
+		1800,
+		3600,
+		7200,
+		10_800,
+		21_600,
+		43_200,
+		86_400,
+		172_800,
+		604_800,
+		1_209_600,
+		2_592_000
+	];
+</script>
+
+<script lang="ts">
+	import "uplot/dist/uPlot.min.css";
+	import { onMount, untrack } from "svelte";
+	import type uPlot from "uplot";
+	import { type ChartSpec, formatTick, smooth } from "../charts";
+	import { formatDuration, formatNumber } from "../format";
+
+	let {
+		chart,
+		sync,
+		smoothing = 0,
+		height = 150
+	}: { chart: ChartSpec; sync: string; smoothing?: number; height?: number } = $props();
+
+	let panel: HTMLElement | undefined = $state();
+	let target: HTMLDivElement | undefined = $state();
+	let UPlot: typeof uPlot | null = $state(null);
+	let visible = $state(false);
+	let theme = $state(0);
+	let hover: number | null = $state(null);
+	let plot: uPlot | null = null;
+
+	const band = $derived(
+		chart.lines.length === 1 && chart.lines[0].points.some((point) => point.length > 2)
+	);
+
+	const aligned = $derived.by(() => {
+		const xs = [...new Set(chart.lines.flatMap((line) => line.points.map((point) => point[0])))]
+			.toSorted((a, b) => a - b);
+		const index = new Map(xs.map((x, i) => [x, i]));
+		const column = (points: number[][], at: number) => {
+			const values: (number | null)[] = Array.from({ length: xs.length }, () => null);
+			for (const point of points) {
+				values[index.get(point[0]) ?? 0] = point[at] ?? point[1] ?? null;
+			}
+			return values;
+		};
+		const ys = chart.lines.map((line) => smooth(column(line.points, 1), smoothing));
+		const bands = band
+			? [column(chart.lines[0].points, 3), column(chart.lines[0].points, 2)]
+			: [];
+		return { xs, ys, data: [xs, ...ys, ...bands] as uPlot.AlignedData };
+	});
+
+	const lastIndex = (values: (number | null)[]) => values.findLastIndex((value) => value !== null);
+
+	const legend = $derived(
+		chart.lines.map((line, i) => {
+			const values = aligned.ys[i];
+			const at = hover ?? lastIndex(values);
+			const value = at >= 0 ? values[at] : null;
+			return {
+				key: line.key,
+				label: line.label,
+				color: PALETTE[i % PALETTE.length],
+				value: value === null || value === undefined ? "" : formatNumber(value)
+			};
+		})
+	);
+
+	const formatX = (value: number) =>
+		chart.axis === "runtime" ? formatDuration(value) : `step ${value.toLocaleString("en-US")}`;
+
+	const hoverX = $derived(hover === null ? null : aligned.xs[hover]);
+
+	const options = (width: number, element: HTMLElement): uPlot.Options => {
+		const style = getComputedStyle(element);
+		const axis = style.color;
+		const grid = style.borderTopColor;
+		const font = `11px ${style.fontFamily}`;
+		const runtime = chart.axis === "runtime";
+		const tickValues = (_u: uPlot, splits: number[]) =>
+			splits.map((value) => runtime ? formatDuration(value) : formatTick(value));
+		const hidden: uPlot.Series = {
+			stroke: "transparent",
+			width: 0,
+			spanGaps: true,
+			points: { show: false }
+		};
+		return {
+			width,
+			height,
+			padding: [8, 18, 0, 0],
+			legend: { show: false },
+			scales: { x: { time: false } },
+			series: [
+				{},
+				...chart.lines.map((line, i) => ({
+					label: line.label,
+					stroke: PALETTE[i % PALETTE.length],
+					width: 1.5,
+					spanGaps: true,
+					points: { show: false }
+				})),
+				...(band ? [hidden, hidden] : [])
+			],
+			bands: band ? [{ series: [2, 3], fill: `${PALETTE[0]}2a` }] : [],
+			cursor: {
+				sync: { key: sync, setSeries: false },
+				drag: { x: true, y: false },
+				points: { size: 5 }
+			},
+			axes: [
+				{
+					stroke: axis,
+					font,
+					size: 20,
+					gap: 3,
+					space: 70,
+					incrs: runtime ? RUNTIME_INCREMENTS : STEP_INCREMENTS,
+					ticks: { show: false },
+					grid: { stroke: grid, width: 1 },
+					values: tickValues
+				},
+				{
+					stroke: axis,
+					font,
+					gap: 4,
+					space: 24,
+					ticks: { show: false },
+					grid: { stroke: grid, width: 1 },
+					values: (_u, splits) => splits.map(formatTick),
+					size: (_u, values) =>
+						values ? Math.max(3, ...values.map((value) => value.length)) * 6.5 + 8 : 32
+				}
+			],
+			hooks: {
+				setCursor: [
+					(u) => {
+						hover = u.cursor.idx ?? null;
+					}
+				]
+			}
+		};
+	};
+
+	const onScheme = () => {
+		theme++;
+	};
+
+	onMount(() => {
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					visible = true;
+					observer.disconnect();
+				}
+			},
+			{ rootMargin: "200px" }
+		);
+		if (panel) {
+			observer.observe(panel);
+		}
+		const scheme = matchMedia("(prefers-color-scheme: dark)");
+		scheme.addEventListener("change", onScheme);
+		void import("uplot").then((module) => {
+			UPlot = module.default;
+		});
+		return () => {
+			observer.disconnect();
+			scheme.removeEventListener("change", onScheme);
+		};
+	});
+
+	$effect(() => {
+		if (!visible || !UPlot || !target || !panel) {
+			return;
+		}
+		void theme;
+		const element = target;
+		const created = new UPlot(
+			options(element.clientWidth, panel),
+			untrack(() => aligned.data),
+			element
+		);
+		plot = created;
+		const resize = new ResizeObserver(() => {
+			created.setSize({ width: element.clientWidth, height });
+		});
+		resize.observe(element);
+		return () => {
+			resize.disconnect();
+			created.destroy();
+			plot = null;
+		};
+	});
+
+	$effect(() => {
+		const data = aligned.data;
+		plot?.setData(data);
+	});
+</script>
+
+<section class="chart" bind:this={panel}>
+	<header>
+		<h3 title={chart.title}>{chart.title}</h3>
+		{#if hoverX !== null}
+			<span class="x">{formatX(hoverX)}</span>
+		{/if}
+		{#if chart.lines.length === 1}
+			<span class="value" style:color={legend[0].color}>{legend[0].value}</span>
+		{/if}
+	</header>
+	<div class="plot" bind:this={target} style:height="{height}px"></div>
+	{#if chart.lines.length > 1}
+		<ul class="legend">
+			{#each legend as item (item.key)}
+				<li title={item.key}>
+					<span class="swatch" style:background={item.color}></span>
+					{item.label}
+					<span class="value">{item.value}</span>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+</section>
+
+<style>
+	.chart {
+		min-width: 0;
+		padding: 4px 6px 6px;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		color: var(--fg-muted);
+	}
+
+	header {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		min-height: 18px;
+		padding: 0 4px 2px;
+	}
+
+	h3 {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		color: var(--fg);
+		font-size: 12px;
+		font-weight: 500;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.x {
+		flex: none;
+		font-size: 11px;
+	}
+
+	.value {
+		flex: none;
+		font-family: var(--font-mono);
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.plot {
+		overflow: hidden;
+	}
+
+	.plot :global(.u-select) {
+		background: color-mix(in srgb, var(--accent) 15%, transparent);
+	}
+
+	.legend {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 10px;
+		margin: 2px 0 0;
+		padding: 0 4px;
+		font-size: 11px;
+		list-style: none;
+	}
+
+	.legend li {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		white-space: nowrap;
+	}
+
+	.legend .value {
+		color: var(--fg);
+	}
+
+	.swatch {
+		width: 8px;
+		height: 2px;
+		border-radius: 1px;
+	}
+</style>
