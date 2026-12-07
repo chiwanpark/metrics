@@ -88,11 +88,44 @@ export const typeDefs = `
 		historyLineCount: Int
 		eventsLineCount: Int
 		logLineCount: Int
+		logLines(
+			after: String
+			before: String
+			first: Int
+			last: Int
+			useImprovedPagination: Boolean
+		): LogLineConnection
 		historyTail: String
 		eventsTail: String
 		createdAt: DateTime
 		updatedAt: DateTime
 		heartbeatAt: DateTime
+	}
+
+	type LogLineConnection {
+		edges: [LogLineEdge!]!
+		pageInfo: PageInfo!
+	}
+
+	type LogLineEdge {
+		node: LogLine!
+		cursor: String!
+	}
+
+	type LogLine {
+		id: ID!
+		number: Int
+		line: String
+		level: String
+		label: String
+		timestamp: String
+	}
+
+	type PageInfo {
+		startCursor: String
+		endCursor: String
+		hasNextPage: Boolean!
+		hasPreviousPage: Boolean!
 	}
 
 	input UpsertBucketInput {

@@ -5,6 +5,8 @@ import type {
 	ChartSeries,
 	Entry,
 	LineRow,
+	LogRow,
+	LogStream,
 	Paged,
 	ProjectSummary,
 	RewindItem,
@@ -13,7 +15,7 @@ import type {
 } from "../types";
 import { findUserById } from "./auth";
 import { isJsonObject, parseJsonWithNonFinite } from "./loose-json";
-import { findProject, findRun, type LineStream, type RunRow, runState } from "./runs";
+import { findProject, findRun, type LineStream, LOG_SELECT, type RunRow, runState } from "./runs";
 
 interface RunListRow extends Omit<RunListItem, "tags"> {
 	tags: string;
@@ -29,6 +31,15 @@ interface LineDataRow {
 export interface LineQuery extends PageQuery {
 	includeRewound: boolean;
 }
+
+export interface LogQuery {
+	page: number | null;
+	size: number;
+	stream: LogStream;
+	search: string;
+}
+
+type LogRun = Pick<RunMeta, "id" | "logLineCount">;
 
 export interface RunDetails {
 	run: RunMeta;
@@ -116,7 +127,8 @@ export const listRuns = async (
 			`SELECT r.name, r.display_name AS displayName, r.state, u.username,
 				r.created_at AS createdAt, r.updated_at AS updatedAt, r.heartbeat_at AS heartbeatAt,
 				r.tags, r.group_name AS groupName, r.job_type AS jobType,
-				r.history_line_count AS historyLineCount, r.events_line_count AS eventsLineCount
+				r.history_line_count AS historyLineCount, r.events_line_count AS eventsLineCount,
+				r.log_line_count AS logLineCount
 			FROM runs r LEFT JOIN users u ON u.id = r.user_id
 			WHERE r.project_id = ?
 			ORDER BY r.created_at DESC, r.id DESC
@@ -156,6 +168,7 @@ const toRunMeta = (
 	jobType: run.jobType,
 	historyLineCount: run.historyLineCount,
 	eventsLineCount: run.eventsLineCount,
+	logLineCount: run.logLineCount,
 	host: run.host,
 	program: run.program,
 	repo: run.repo,
@@ -260,6 +273,64 @@ export const readLinePage = async (
 		.bind(...params)
 		.all<LineDataRow>();
 	return { items: results.map(toLineRow), page, pages, size: query.size, total };
+};
+
+const toUtcTimestamp = (timestamp: string | null): string | null =>
+	timestamp === null || /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp) ? timestamp : `${timestamp}Z`;
+
+const logFilter = (query: LogQuery): { sql: string; params: string[] } => {
+	const conditions: string[] = [];
+	const params: string[] = [];
+	if (query.stream === "stderr") {
+		conditions.push("level = 'error'");
+	} else if (query.stream === "stdout") {
+		conditions.push("level <> 'error'");
+	}
+	if (query.search) {
+		conditions.push("instr(lower(content), lower(?)) > 0");
+		params.push(query.search);
+	}
+	return { sql: conditions.map((condition) => ` AND ${condition}`).join(""), params };
+};
+
+export const readLogPage = async (
+	db: D1Database,
+	run: LogRun,
+	query: LogQuery
+): Promise<Paged<LogRow>> => {
+	const filter = logFilter(query);
+	let total = run.logLineCount;
+	if (filter.sql) {
+		const counted = await db
+			.prepare(`SELECT COUNT(*) AS total FROM run_logs WHERE run_id = ?${filter.sql}`)
+			.bind(run.id, ...filter.params)
+			.first<{ total: number }>();
+		total = counted?.total ?? 0;
+	}
+	const pages = pageCount(total, query.size);
+	const page = Math.min(query.page ?? pages, pages);
+	const start = (page - 1) * query.size;
+	const statement = filter.sql
+		? db
+			.prepare(
+				`${LOG_SELECT} WHERE run_id = ?${filter.sql}
+				ORDER BY line_num, segment_id LIMIT ? OFFSET ?`
+			)
+			.bind(run.id, ...filter.params, query.size, start)
+		: db
+			.prepare(
+				`${LOG_SELECT} WHERE run_id = ? AND line_num >= ? AND line_num < ?
+				ORDER BY line_num, segment_id`
+			)
+			.bind(run.id, start, start + query.size);
+	const { results } = await statement.all<LogRow>();
+	return {
+		items: results.map((row) => ({ ...row, timestamp: toUtcTimestamp(row.timestamp) })),
+		page,
+		pages,
+		size: query.size,
+		total
+	};
 };
 
 const CHART_POINTS: Record<LineStream, number> = { history: 500, events: 250 };

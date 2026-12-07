@@ -29,6 +29,7 @@ export interface RunRow {
 	exitCode: number | null;
 	historyLineCount: number;
 	eventsLineCount: number;
+	logLineCount: number;
 	createdAt: string;
 	updatedAt: string;
 	heartbeatAt: string | null;
@@ -56,11 +57,41 @@ export interface LineChunk {
 	content: string[];
 }
 
+export interface LogLine {
+	level: string;
+	label: string;
+	timestamp: string | null;
+	content: string;
+}
+
+export interface LogChunk {
+	offset: number;
+	lines: LogLine[];
+}
+
+export interface LogLineRow extends LogLine {
+	segmentId: string;
+	lineNum: number;
+}
+
+export interface LogPosition {
+	lineNum: number;
+	segmentId: string;
+}
+
+export interface LogLineQuery {
+	after: LogPosition | null;
+	before: LogPosition | null;
+	limit: number;
+	fromEnd: boolean;
+}
+
 export interface FileStreamData {
 	segmentId: string;
 	history: LineChunk | null;
 	events: LineChunk | null;
 	summary: string | null;
+	logs: LogChunk | null;
 	preempting: boolean;
 	complete: boolean;
 	exitCode: number | null;
@@ -76,8 +107,8 @@ const RUN_SELECT = `SELECT
 	r.summary_metrics AS summaryMetrics, r.tags, r.group_name AS groupName, r.job_type AS jobType,
 	r.host, r.program, r.repo, r.commit_hash AS "commit", r.sweep_name AS sweepName,
 	r.exit_code AS exitCode, r.history_line_count AS historyLineCount,
-	r.events_line_count AS eventsLineCount, r.created_at AS createdAt, r.updated_at AS updatedAt,
-	r.heartbeat_at AS heartbeatAt
+	r.events_line_count AS eventsLineCount, r.log_line_count AS logLineCount,
+	r.created_at AS createdAt, r.updated_at AS updatedAt, r.heartbeat_at AS heartbeatAt
 FROM runs r JOIN projects p ON p.id = r.project_id`;
 
 const RUN_FIELDS_SET = `display_name = COALESCE(?1, display_name),
@@ -110,6 +141,19 @@ const LINE_INSERT_SQL: Record<LineStream, string> = {
 		FROM json_each(?3) AS j WHERE true
 		ON CONFLICT (run_id, segment_id, line_num) DO UPDATE SET data = excluded.data`
 };
+
+const LOG_INSERT_SQL = `INSERT INTO run_logs
+		(run_id, segment_id, line_num, level, label, timestamp, content)
+	SELECT ?1, ?2, json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'),
+		json_extract(j.value, '$[2]'), json_extract(j.value, '$[3]'), json_extract(j.value, '$[4]')
+	FROM json_each(?3) AS j WHERE true
+	ON CONFLICT (run_id, segment_id, line_num)
+	DO UPDATE SET level = excluded.level, label = excluded.label, timestamp = excluded.timestamp,
+		content = excluded.content`;
+
+export const LOG_SELECT =
+	`SELECT segment_id AS segmentId, line_num AS lineNum, level, label, timestamp,
+	content FROM run_logs`;
 
 const LINE_TAIL_SQL: Record<LineStream, string> = {
 	history: `SELECT data FROM run_history WHERE run_id = ? AND rewind_id IS NULL
@@ -238,45 +282,76 @@ const readStep = (line: string): number | null => {
 	return null;
 };
 
+const bulkInsertStatements = (
+	db: D1Database,
+	sql: string,
+	name: string,
+	run: { id: number; segmentId: string },
+	items: { lineNum: number; item: string }[]
+): D1PreparedStatement[] => {
+	const encoder = new TextEncoder();
+	const statements: D1PreparedStatement[] = [];
+	let batch: string[] = [];
+	let size = 2;
+	const flush = () => {
+		if (batch.length > 0) {
+			statements.push(db.prepare(sql).bind(run.id, run.segmentId, `[${batch.join(",")}]`));
+		}
+		batch = [];
+		size = 2;
+	};
+	for (const { lineNum, item } of items) {
+		const itemSize = encoder.encode(item).length + 1;
+		if (itemSize > MAX_LINE_PARAM_BYTES) {
+			console.warn(`skipping ${name} line ${lineNum} of run ${run.id}: ${itemSize} bytes`);
+			continue;
+		}
+		if (size + itemSize > MAX_LINE_PARAM_BYTES) {
+			flush();
+		}
+		batch.push(item);
+		size += itemSize;
+	}
+	flush();
+	return statements;
+};
+
 const lineInsertStatements = (
 	db: D1Database,
 	stream: LineStream,
 	run: { id: number; segmentId: string },
 	chunk: LineChunk
-): D1PreparedStatement[] => {
-	const encoder = new TextEncoder();
-	const statements: D1PreparedStatement[] = [];
-	let items: string[] = [];
-	let size = 2;
-	const flush = () => {
-		if (items.length > 0) {
-			statements.push(
-				db
-					.prepare(LINE_INSERT_SQL[stream])
-					.bind(run.id, run.segmentId, `[${items.join(",")}]`)
-			);
-		}
-		items = [];
-		size = 2;
-	};
-	chunk.content.forEach((line, index) => {
-		const lineNum = chunk.offset + index;
-		const step = stream === "history" ? readStep(line) : null;
-		const item = JSON.stringify([lineNum, step, line]);
-		const itemSize = encoder.encode(item).length + 1;
-		if (itemSize > MAX_LINE_PARAM_BYTES) {
-			console.warn(`skipping ${stream} line ${lineNum} of run ${run.id}: ${itemSize} bytes`);
-			return;
-		}
-		if (size + itemSize > MAX_LINE_PARAM_BYTES) {
-			flush();
-		}
-		items.push(item);
-		size += itemSize;
-	});
-	flush();
-	return statements;
-};
+): D1PreparedStatement[] =>
+	bulkInsertStatements(
+		db,
+		LINE_INSERT_SQL[stream],
+		stream,
+		run,
+		chunk.content.map((line, index) => {
+			const lineNum = chunk.offset + index;
+			const step = stream === "history" ? readStep(line) : null;
+			return { lineNum, item: JSON.stringify([lineNum, step, line]) };
+		})
+	);
+
+const logInsertStatements = (
+	db: D1Database,
+	run: { id: number; segmentId: string },
+	chunk: LogChunk
+): D1PreparedStatement[] =>
+	bulkInsertStatements(
+		db,
+		LOG_INSERT_SQL,
+		"log",
+		run,
+		chunk.lines.map((line, index) => {
+			const lineNum = chunk.offset + index;
+			return {
+				lineNum,
+				item: JSON.stringify([lineNum, line.level, line.label, line.timestamp, line.content])
+			};
+		})
+	);
 
 export const recordFileStream = async (
 	db: D1Database,
@@ -292,8 +367,12 @@ export const recordFileStream = async (
 	if (data.events) {
 		statements.push(...lineInsertStatements(db, "events", target, data.events));
 	}
+	if (data.logs) {
+		statements.push(...logInsertStatements(db, target, data.logs));
+	}
 	const historyEnd = data.history ? data.history.offset + data.history.content.length : 0;
 	const eventsEnd = data.events ? data.events.offset + data.events.content.length : 0;
+	const logsEnd = data.logs ? data.logs.offset + data.logs.lines.length : 0;
 	let state = "running";
 	if (data.complete) {
 		state = data.exitCode ? "failed" : "finished";
@@ -310,7 +389,8 @@ export const recordFileStream = async (
 					state = ?4,
 					exit_code = ?5,
 					heartbeat_at = ?6,
-					updated_at = ?6
+					updated_at = ?6,
+					log_line_count = MAX(log_line_count, ?8)
 				WHERE id = ?7`
 			)
 			.bind(
@@ -320,7 +400,8 @@ export const recordFileStream = async (
 				state,
 				data.complete ? data.exitCode : null,
 				now,
-				runId
+				runId,
+				logsEnd
 			)
 	);
 	await db.batch(statements);
@@ -337,6 +418,33 @@ export const readLineTail = async (
 		.bind(runId, limit)
 		.all<{ data: string }>();
 	return results.map((row) => row.data).toReversed();
+};
+
+export const readLogLines = async (
+	db: D1Database,
+	runId: number,
+	query: LogLineQuery
+): Promise<{ rows: LogLineRow[]; hasMore: boolean }> => {
+	const conditions = ["run_id = ?"];
+	const params: (number | string)[] = [runId];
+	if (query.after) {
+		conditions.push("(line_num, segment_id) > (?, ?)");
+		params.push(query.after.lineNum, query.after.segmentId);
+	}
+	if (query.before) {
+		conditions.push("(line_num, segment_id) < (?, ?)");
+		params.push(query.before.lineNum, query.before.segmentId);
+	}
+	const order = query.fromEnd ? "DESC" : "ASC";
+	const { results } = await db
+		.prepare(
+			`${LOG_SELECT} WHERE ${conditions.join(" AND ")}
+			ORDER BY line_num ${order}, segment_id ${order} LIMIT ?`
+		)
+		.bind(...params, query.limit + 1)
+		.all<LogLineRow>();
+	const rows = results.slice(0, query.limit);
+	return { rows: query.fromEnd ? rows.toReversed() : rows, hasMore: results.length > query.limit };
 };
 
 export const rewindRun = async (
