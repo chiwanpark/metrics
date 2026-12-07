@@ -46,15 +46,23 @@
 	import "uplot/dist/uPlot.min.css";
 	import { onMount, untrack } from "svelte";
 	import type uPlot from "uplot";
-	import { type ChartSpec, formatTick, smooth } from "../charts";
-	import { formatDuration, formatNumber } from "../format";
+	import { type ChartSpec, formatTick, formatTimeTick, smooth, type XAxis } from "../charts";
+	import { clock } from "../clock.svelte";
+	import { formatDateTime, formatDuration, formatNumber } from "../format";
 
 	let {
 		chart,
 		sync,
+		xAxis = "step",
 		smoothing = 0,
 		height = 150
-	}: { chart: ChartSpec; sync: string; smoothing?: number; height?: number } = $props();
+	}: {
+		chart: ChartSpec;
+		sync: string;
+		xAxis?: XAxis;
+		smoothing?: number;
+		height?: number;
+	} = $props();
 
 	let panel: HTMLElement | undefined = $state();
 	let target: HTMLDivElement | undefined = $state();
@@ -64,24 +72,31 @@
 	let hover: number | null = $state(null);
 	let plot: uPlot | null = null;
 
+	const kind = $derived(xAxis === "time" ? "time" : chart.axis);
+	const xAt = $derived(xAxis === "time" ? 1 : 0);
+
 	const band = $derived(
-		chart.lines.length === 1 && chart.lines[0].points.some((point) => point.length > 2)
+		chart.lines.length === 1 && chart.lines[0].points.some((point) => point.length > 3)
 	);
 
 	const aligned = $derived.by(() => {
-		const xs = [...new Set(chart.lines.flatMap((line) => line.points.map((point) => point[0])))]
-			.toSorted((a, b) => a - b);
+		const lines = chart.lines.map((line) =>
+			line.points.filter((point) => typeof point[xAt] === "number")
+		);
+		const xs = [...new Set(lines.flatMap((points) => points.map((point) => point[xAt])))].toSorted(
+			(a, b) => a - b
+		);
 		const index = new Map(xs.map((x, i) => [x, i]));
 		const column = (points: number[][], at: number) => {
 			const values: (number | null)[] = Array.from({ length: xs.length }, () => null);
 			for (const point of points) {
-				values[index.get(point[0]) ?? 0] = point[at] ?? point[1] ?? null;
+				values[index.get(point[xAt]) ?? 0] = point[at] ?? point[2] ?? null;
 			}
 			return values;
 		};
-		const ys = chart.lines.map((line) => smooth(column(line.points, 1), smoothing));
+		const ys = lines.map((points) => smooth(column(points, 2), smoothing));
 		const bands = band
-			? [column(chart.lines[0].points, 3), column(chart.lines[0].points, 2)]
+			? [column(lines[0], 4), column(lines[0], 3)]
 			: [];
 		return { xs, ys, data: [xs, ...ys, ...bands] as uPlot.AlignedData };
 	});
@@ -102,8 +117,14 @@
 		})
 	);
 
-	const formatX = (value: number) =>
-		chart.axis === "runtime" ? formatDuration(value) : `step ${value.toLocaleString("en-US")}`;
+	const formatX = (value: number) => {
+		if (kind === "time") {
+			return formatDateTime(new Date(value * 1000), clock.local);
+		}
+		return kind === "runtime"
+			? formatDuration(value)
+			: `step ${value.toLocaleString("en-US")}`;
+	};
 
 	const hoverX = $derived(hover === null ? null : aligned.xs[hover]);
 
@@ -112,9 +133,20 @@
 		const axis = style.color;
 		const grid = style.borderTopColor;
 		const font = `11px ${style.fontFamily}`;
-		const runtime = chart.axis === "runtime";
-		const tickValues = (_u: uPlot, splits: number[]) =>
-			splits.map((value) => runtime ? formatDuration(value) : formatTick(value));
+		const axisKind = kind;
+		const tickValues = (
+			_u: uPlot,
+			splits: number[],
+			_axis: number,
+			_space: number,
+			increment: number
+		) =>
+			splits.map((value) => {
+				if (axisKind === "time") {
+					return formatTimeTick(value, increment);
+				}
+				return axisKind === "runtime" ? formatDuration(value) : formatTick(value);
+			});
 		const hidden: uPlot.Series = {
 			stroke: "transparent",
 			width: 0,
@@ -126,7 +158,7 @@
 			height,
 			padding: [8, 18, 0, 0],
 			legend: { show: false },
-			scales: { x: { time: false } },
+			scales: { x: { time: axisKind === "time" } },
 			series: [
 				{},
 				...chart.lines.map((line, i) => ({
@@ -151,7 +183,11 @@
 					size: 20,
 					gap: 3,
 					space: 70,
-					incrs: runtime ? RUNTIME_INCREMENTS : STEP_INCREMENTS,
+					incrs: axisKind === "time"
+						? undefined
+						: axisKind === "runtime"
+						? RUNTIME_INCREMENTS
+						: STEP_INCREMENTS,
 					ticks: { show: false },
 					grid: { stroke: grid, width: 1 },
 					values: tickValues

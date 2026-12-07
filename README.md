@@ -58,6 +58,8 @@ Open `http://localhost:5173/` after `pnpm dev`. The viewer uses the same URLs as
 
 The Charts tab shows a line chart for each numeric metric, grouped in sections by the prefix before the first `/`, and a System section for the system metrics. Keys that differ only in a number segment, such as `system.gpu.0.gpu` and `system.gpu.1.gpu`, share one chart. A run with more than 500 metric lines or 250 system metric lines is sampled: each point is the mean of a range of lines, and a band shows the min and max of the metric values. Drag across a chart to zoom in, and double-click to zoom out. The hover position and zoom apply to all charts of the metrics or of the system metrics.
 
+The X-axis toggle selects Step or Wall time. With Step, the metric charts use `_step` and the system charts use `_runtime`. With Wall time, all charts use `_timestamp`, and the hover position and zoom apply to all charts together. The browser keeps the selection.
+
 ## Entity and API keys
 
 The server has one entity (organization). Set its name in `vars.ENTITY_NAME` in `wrangler.jsonc`. All projects belong to this entity.
