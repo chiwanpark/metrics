@@ -13,9 +13,9 @@
 	const base = $derived(runPath(params.entity, params.project, params.run));
 	const tabs = $derived([
 		{ href: base, label: "Overview", count: null },
-		{ href: `${base}/charts`, label: "Charts", count: null },
+		{ href: `${base}/workspace`, label: "Workspace", count: null },
 		{ href: `${base}/history`, label: "History", count: run.historyLineCount },
-		{ href: `${base}/events`, label: "Events", count: run.eventsLineCount }
+		{ href: `${base}/system`, label: "System", count: run.eventsLineCount }
 	]);
 
 	let refreshing = $state(false);
@@ -42,8 +42,8 @@
 			<span class="mono muted">{run.name}</span>
 		</div>
 		<div class="meta muted">
-			{#if run.username}<span title="User">{run.username}</span>{/if}
-			<span><Time value={run.createdAt} /></span>
+			{#if run.username}<span title="Author">{run.username}</span>{/if}
+			<span title="Start time"><Time value={run.createdAt} /></span>
 			<span title="Duration">{formatDuration(runDuration(run))}</span>
 		</div>
 		<button class="refresh" onclick={refresh} disabled={refreshing}>
