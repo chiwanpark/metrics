@@ -18,6 +18,9 @@
 			"migrations_dir": "migrations"
 		}
 	],
+	"vars": {
+		"ENTITY_NAME": "default"
+	},
 	"workers_dev": true,
 	"preview_urls": true
 }
