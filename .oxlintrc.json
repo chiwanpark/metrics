@@ -6,7 +6,8 @@
 		"suspicious": "warn"
 	},
 	"rules": {
-		"no-underscore-dangle": ["warn", { "allow": ["_step", "_wandb"] }]
+		"no-underscore-dangle": ["warn", { "allow": ["_step", "_type", "_wandb"] }],
+		"import/no-unassigned-import": ["warn", { "allow": ["**/*.css"] }]
 	},
 	"env": {
 		"builtin": true,

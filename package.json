@@ -20,7 +20,8 @@
 		"gen": "wrangler types --include-main-module=false",
 		"create-api-key": "node scripts/create-api-key.ts",
 		"db:migrate:local": "wrangler d1 migrations apply DB --local",
-		"db:migrate:remote": "wrangler d1 migrations apply DB --remote"
+		"db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+		"db:seed:local": "node scripts/seed-dummy-data.ts"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-cloudflare": "^8.0.2",
@@ -32,6 +33,7 @@
 		"svelte": "^5.57.3",
 		"svelte-check": "^4.7.8",
 		"typescript": "^6.0.3",
+		"uplot": "^1.6.32",
 		"vite": "^8.3.8",
 		"wrangler": "^4.162.0"
 	},

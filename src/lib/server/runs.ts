@@ -376,7 +376,10 @@ export const rewindRun = async (
 	return requireRun(db, runId);
 };
 
-export const runState = (run: RunRow, now: number): string => {
+export const runState = (
+	run: Pick<RunRow, "state" | "heartbeatAt" | "updatedAt">,
+	now: number
+): string => {
 	if (run.state !== "running") {
 		return run.state;
 	}

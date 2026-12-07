@@ -1,6 +1,12 @@
 const NON_FINITE_TOKENS = ["-Infinity", "Infinity", "NaN"];
+const NON_FINITE_VALUES: Record<string, number> = {
+	"-Infinity": -Infinity,
+	Infinity,
+	NaN
+};
+const NON_FINITE_MARK = "\u0000non-finite:";
 
-const replaceNonFinite = (text: string): string => {
+const replaceNonFinite = (text: string, replace: (token: string) => string): string => {
 	const parts: string[] = [];
 	let start = 0;
 	let inString = false;
@@ -23,7 +29,7 @@ const replaceNonFinite = (text: string): string => {
 		}
 		const token = NON_FINITE_TOKENS.find((t) => text.startsWith(t, i));
 		if (token) {
-			parts.push(text.slice(start, i), "null");
+			parts.push(text.slice(start, i), replace(token));
 			i += token.length - 1;
 			start = i + 1;
 		}
@@ -35,7 +41,17 @@ const replaceNonFinite = (text: string): string => {
 	return parts.join("");
 };
 
-export const parseLooseJson = (text: string): unknown => JSON.parse(replaceNonFinite(text));
+export const parseLooseJson = (text: string): unknown =>
+	JSON.parse(replaceNonFinite(text, () => "null"));
+
+export const parseJsonWithNonFinite = (text: string): unknown =>
+	JSON.parse(
+		replaceNonFinite(text, (token) => JSON.stringify(NON_FINITE_MARK + token)),
+		(_key, value: unknown) =>
+			typeof value === "string" && value.startsWith(NON_FINITE_MARK)
+				? NON_FINITE_VALUES[value.slice(NON_FINITE_MARK.length)]
+				: value
+	);
 
 export const isJsonObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
