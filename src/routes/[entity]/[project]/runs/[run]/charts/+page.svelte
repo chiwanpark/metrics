@@ -27,14 +27,14 @@
 </script>
 
 <div class="toolbar">
-	<input type="search" placeholder="Search panels" aria-label="Search panels" bind:value={filter} />
+	<input type="search" placeholder="Search charts" aria-label="Search charts" bind:value={filter} />
 	<label title="Exponential moving average">
 		Smoothing
 		<input type="range" min="0" max="0.99" step="0.01" bind:value={smoothing} />
 		<span class="smoothing mono">{smoothing.toFixed(2)}</span>
 	</label>
 	<span class="info muted">
-		{shown} / {total} panels
+		{shown} / {total} charts
 		{#if stride > 1}
 			<span title="Each point shows the mean of a range of lines. The band shows the min and max.">
 				· sampled
@@ -44,7 +44,7 @@
 </div>
 <div class="charts">
 	{#if visible.length === 0}
-		<div class="empty">{total === 0 ? "No numeric metrics." : "No matching panels."}</div>
+		<div class="empty">{total === 0 ? "No numeric metrics." : "No matching charts."}</div>
 	{/if}
 	{#each visible as section (section.title)}
 		<details open>

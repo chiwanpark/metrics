@@ -54,9 +54,9 @@ To remove the dummy data, run `pnpm db:seed:local --clean`.
 
 ## Viewer
 
-Open `http://localhost:5173/` after `pnpm dev`. The viewer uses the same URLs and terms as W&B: `/<entity>/<project>` shows the runs of a project, and `/<entity>/<project>/runs/<run>` shows a run. A run page has four tabs: Overview (metadata, config, and summary), Workspace (charts), History (the metric rows from `run.log()`), and System (the system metrics). The viewer does not require an API key.
+Open `http://localhost:5173/` after `pnpm dev`. The viewer uses the same URLs as W&B run links: `/<entity>/<project>` shows the runs of a project, and `/<entity>/<project>/runs/<run>` shows a run. A run page has four tabs: Overview (metadata, config, and summary), Charts, Metrics (the rows from `run.log()`), and System (the system metrics). The viewer does not require an API key.
 
-The Workspace tab shows a line chart panel for each numeric history key, grouped in sections by the prefix before the first `/`, and a System section for the system metrics. Keys that differ only in a number segment, such as `system.gpu.0.gpu` and `system.gpu.1.gpu`, share one panel. A run with more than 500 history lines or 250 system metric lines is sampled: each point is the mean of a range of lines, and a band shows the min and max of the history values. Drag across a panel to zoom in, and double-click to zoom out. The hover position and zoom apply to all panels of the history or of the system metrics.
+The Charts tab shows a line chart for each numeric metric, grouped in sections by the prefix before the first `/`, and a System section for the system metrics. Keys that differ only in a number segment, such as `system.gpu.0.gpu` and `system.gpu.1.gpu`, share one chart. A run with more than 500 metric lines or 250 system metric lines is sampled: each point is the mean of a range of lines, and a band shows the min and max of the metric values. Drag across a chart to zoom in, and double-click to zoom out. The hover position and zoom apply to all charts of the metrics or of the system metrics.
 
 ## Entity and API keys
 
