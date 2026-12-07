@@ -54,7 +54,7 @@ To remove the dummy data, run `pnpm db:seed:local --clean`.
 
 ## Viewer
 
-Open `http://localhost:5173/` after `pnpm dev`. The viewer uses the same URLs as W&B run links: `/<entity>/<project>` shows the runs of a project, and `/<entity>/<project>/runs/<run>` shows a run. A run page has five tabs: Overview (metadata, config, and summary), Charts, Logs (the stdout and stderr of the run), Metrics (the rows from `run.log()`), and System (the system metrics). The viewer does not require an API key.
+Open `http://localhost:5173/` after `pnpm dev`. The viewer uses the same URLs as W&B run links: `/<entity>/<project>` shows the runs of a project, and `/<entity>/<project>/runs/<run>` shows a run. A run page has five tabs: Overview (metadata, config, and summary), Charts, Logs (the stdout and stderr of the run), Metrics (the rows from `run.log()`), and System (the system metrics). The viewer does not require an API key. In a deployment, users sign in with Cloudflare Access (see [Cloudflare Access](#cloudflare-access)).
 
 The Charts tab shows a line chart for each numeric metric, grouped in sections by the prefix before the first `/`, and a System section for the system metrics. Keys that differ only in a number segment, such as `system.gpu.0.gpu` and `system.gpu.1.gpu`, share one chart. A run with more than 500 metric lines or 250 system metric lines is sampled: each point is the mean of a range of lines, and a band shows the min and max of the metric values. Drag across a chart to zoom in, and double-click to zoom out. The hover position and zoom apply to all charts of the metrics or of the system metrics.
 
@@ -64,7 +64,7 @@ The Logs tab shows the last page of the console output by default and scrolls to
 
 To delete a run, click Delete on the run page. To delete more runs of a project, select them in the runs table and click Delete. To delete a project and all its runs, click Delete project on the project page and type the project name. You cannot undo a deletion.
 
-The viewer does not require an API key, so each person who can open the viewer can also delete data and create or delete API keys.
+Each person who can open the viewer can also delete data and create or delete API keys. Use the Access policy to control who can open the viewer.
 
 ## Entity and API keys
 
@@ -115,5 +115,21 @@ The server keeps the IDs of deleted runs in `deleted_runs`, as W&B does. You can
 ## Deployment
 
 ```sh
-pnpm run deploy
+pnpm run deploy --var ACCESS_TEAM_DOMAIN:<team domain> --var ACCESS_AUD:<AUD tag>
 ```
+
+### Cloudflare Access
+
+The viewer requires Cloudflare Access authentication. The API endpoints (`/graphql` and `/files/<entity>/<project>/<run>/file_stream`) use API keys and do not require Cloudflare Access, so the W&B SDK can send data.
+
+To set up Cloudflare Access:
+
+1. In Cloudflare One, create a self-hosted Access application for the hostname of the Worker. Add an Allow policy for the users of the viewer.
+2. Create a second self-hosted Access application with the destinations `<hostname>/graphql`, `<hostname>/files/*`, and `<hostname>/sdk/*`. Add a Bypass policy that includes Everyone. Access uses the application with the most specific path, so the SDK can send requests to these paths without a sign-in.
+3. Give your team domain (for example `<team>.cloudflareaccess.com`) and the Application Audience (AUD) tag of the first application to `wrangler deploy` with `--var`, as the command above shows. Keep the empty values in `wrangler.jsonc`, because the repository is public.
+
+For each viewer request, the Worker checks the signature, the issuer, the audience, and the expiry time of the token in the `Cf-Access-Jwt-Assertion` header. If the token is missing or not valid, the Worker returns 403. Thus a request that does not go through the Access application, for example to a `workers.dev` URL or a preview URL, cannot open the viewer. Add these hostnames to the Access applications if you use them.
+
+If `ACCESS_TEAM_DOMAIN` or `ACCESS_AUD` is empty, the viewer returns 500. `pnpm dev` does not check Cloudflare Access, but `pnpm preview` does.
+
+The static files of the viewer (JavaScript, CSS, and `robots.txt`) do not go through this check. They do not contain data.
