@@ -2,4 +2,16 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
-## Unreleased
+## 0.1.0
+
+### Added
+
+- Initialize W&B-compatible metrics server on Cloudflare Workers ([8b3d007](https://github.com/chiwanpark/metrics/commit/8b3d007538c35c2e3e3d28574ba3badfbc3c3b4f))
+- Record run config and metrics through a W&B-compatible API ([ea3bd4b](https://github.com/chiwanpark/metrics/commit/ea3bd4bb7d3c523b83743a0c496c343aee82262b))
+- Add a web viewer for runs with charts and dummy data ([8c2702f](https://github.com/chiwanpark/metrics/commit/8c2702f45b398bac7ba06aa064dc38d5ae0efc45))
+- Add an x-axis toggle for step and wall time to the charts ([0df11fd](https://github.com/chiwanpark/metrics/commit/0df11fd398744bee37417239a95b1380a8041d93))
+- Store console logs and show them in the viewer ([ac9ad99](https://github.com/chiwanpark/metrics/commit/ac9ad994e33dde36170db1b4dc4b979acbc4fe0f))
+- Delete runs, projects, users, and API keys ([c3d817a](https://github.com/chiwanpark/metrics/commit/c3d817a6e278253a710998f6b461f7266c4f99c9))
+- Manage API keys in the viewer and remove users ([0e4ecbf](https://github.com/chiwanpark/metrics/commit/0e4ecbf6a7734871a4351c6222c57bd0ec63b91d))
+- Require Cloudflare Access for the viewer ([960147d](https://github.com/chiwanpark/metrics/commit/960147d112ceeaa4bb0a160bd431ea379561d45c))
+- Serve the Worker on the custom domain metrics.chiwanpark.com ([d1c1468](https://github.com/chiwanpark/metrics/commit/d1c1468f43e974e1a8605331788adc0978e084f4))
