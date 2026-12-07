@@ -116,6 +116,8 @@ The server keeps the IDs of deleted runs in `deleted_runs`, as W&B does. You can
 
 GitHub Actions deploys each published release to Cloudflare. The repository is public, so it does not keep the D1 database ID or the Cloudflare Access settings. The Deploy workflow gets them from secrets.
 
+The Worker serves only the custom domain `metrics.chiwanpark.com` (`routes` in `wrangler.jsonc`). Cloudflare makes the DNS record and the certificate of the domain. The `workers.dev` URL and the preview URLs are off. To use a different hostname, change `routes`, and change the hostnames of the Access applications.
+
 You can also deploy from your computer. Set `database_id` in `wrangler.jsonc` first, and do not commit it:
 
 ```sh
@@ -147,7 +149,7 @@ gh workflow run deploy.yaml -f tag=v<version>
 
 The Deploy workflow uses the GitHub environment `production`. Add these secrets to the environment or to the repository. Use secrets, not variables, because GitHub shows the logs of a public repository to everyone and masks only secrets:
 
-- `CLOUDFLARE_API_TOKEN`: an API token with the permissions Account › Workers Scripts › Edit and Account › D1 › Edit. Make the token from the "Edit Cloudflare Workers" template and add the D1 permission.
+- `CLOUDFLARE_API_TOKEN`: an API token with the permissions Account › Workers Scripts › Edit, Account › D1 › Edit, and Zone › Workers Routes › Edit for the zone of the custom domain. Make the token from the "Edit Cloudflare Workers" template and add the D1 permission.
 - `CLOUDFLARE_ACCOUNT_ID`: the ID of your Cloudflare account.
 - `D1_DATABASE_ID`: the ID of the D1 database. The workflow writes it into `wrangler.jsonc` in place of the placeholder before the migrations and the deployment.
 - `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`: the Cloudflare Access settings (see [Cloudflare Access](#cloudflare-access)). The workflow gives them to `wrangler deploy` with `--var`.

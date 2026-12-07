@@ -23,6 +23,12 @@
 		"ACCESS_TEAM_DOMAIN": "",
 		"ACCESS_AUD": ""
 	},
-	"workers_dev": true,
-	"preview_urls": true
+	"routes": [
+		{
+			"pattern": "metrics.chiwanpark.com",
+			"custom_domain": true
+		}
+	],
+	"workers_dev": false,
+	"preview_urls": false
 }
