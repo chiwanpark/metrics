@@ -14,6 +14,8 @@ export const typeDefs = `
 		upsertBucket(input: UpsertBucketInput!): UpsertBucketPayload
 		createRunFiles(input: CreateRunFilesInput!): CreateRunFilesPayload
 		rewindRun(input: RewindRunInput!): RewindRunPayload
+		deleteRun(input: DeleteRunInput!): DeleteRunPayload
+		deleteModel(input: DeleteModelInput!): DeleteModelPayload
 	}
 
 	type User {
@@ -188,6 +190,26 @@ export const typeDefs = `
 
 	type RewindRunPayload {
 		rewoundRun: Run
+		clientMutationId: String
+	}
+
+	input DeleteRunInput {
+		id: ID!
+		deleteArtifacts: Boolean
+		clientMutationId: String
+	}
+
+	type DeleteRunPayload {
+		clientMutationId: String
+	}
+
+	input DeleteModelInput {
+		id: ID!
+		clientMutationId: String
+	}
+
+	type DeleteModelPayload {
+		success: Boolean
 		clientMutationId: String
 	}
 `;

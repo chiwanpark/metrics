@@ -99,6 +99,15 @@ export interface FileStreamData {
 
 export type LineStream = "history" | "events";
 
+interface RunSize {
+	id: number;
+	historyLineCount: number;
+	eventsLineCount: number;
+	logLineCount: number;
+}
+
+type RunSizeCount = Exclude<keyof RunSize, "id">;
+
 export const CRASH_TIMEOUT_MS = 5 * 60 * 1000;
 
 const RUN_SELECT = `SELECT
@@ -128,6 +137,17 @@ const RUN_FIELDS_SET = `display_name = COALESCE(?1, display_name),
 	updated_at = ?15`;
 
 const MAX_LINE_PARAM_BYTES = 1_900_000;
+
+const DELETE_CHUNK_LINES = 100_000;
+
+const RUN_SIZE_SELECT = `SELECT id, history_line_count AS historyLineCount,
+	events_line_count AS eventsLineCount, log_line_count AS logLineCount FROM runs`;
+
+const LINE_TABLES: [table: string, count: RunSizeCount][] = [
+	["run_history", "historyLineCount"],
+	["run_events", "eventsLineCount"],
+	["run_logs", "logLineCount"]
+];
 
 const LINE_INSERT_SQL: Record<LineStream, string> = {
 	history: `INSERT INTO run_history (run_id, segment_id, line_num, step, data)
@@ -180,11 +200,13 @@ const fieldParams = (fields: RunFields, now: string) => [
 	now
 ];
 
+const PROJECT_SELECT = "SELECT id, name, created_at AS createdAt FROM projects";
+
 export const findProject = (db: D1Database, name: string): Promise<ProjectRow | null> =>
-	db
-		.prepare("SELECT id, name, created_at AS createdAt FROM projects WHERE name = ?")
-		.bind(name)
-		.first<ProjectRow>();
+	db.prepare(`${PROJECT_SELECT} WHERE name = ?`).bind(name).first<ProjectRow>();
+
+export const findProjectById = (db: D1Database, id: number): Promise<ProjectRow | null> =>
+	db.prepare(`${PROJECT_SELECT} WHERE id = ?`).bind(id).first<ProjectRow>();
 
 const ensureProject = async (db: D1Database, name: string, now: string): Promise<ProjectRow> => {
 	const project = await db
@@ -242,10 +264,17 @@ export const upsertRun = async (
 	userId: number,
 	fields: RunFields,
 	now: string
-): Promise<{ run: RunRow; inserted: boolean }> => {
+): Promise<{ run: RunRow; inserted: boolean } | null> => {
 	const existing = await findRun(db, projectName, runName);
 	if (existing) {
 		return { run: await updateRun(db, existing.id, fields, now), inserted: false };
+	}
+	const deleted = await db
+		.prepare("SELECT 1 AS deleted FROM deleted_runs WHERE project_name = ? AND run_name = ?")
+		.bind(projectName, runName)
+		.first<{ deleted: number }>();
+	if (deleted) {
+		return null;
 	}
 	const project = await ensureProject(db, projectName, now);
 	const row = await db
@@ -482,6 +511,96 @@ export const rewindRun = async (
 			.bind(runId, now)
 	]);
 	return requireRun(db, runId);
+};
+
+const markDeleted = (db: D1Database, where: string, param: number | string, now: string) =>
+	db
+		.prepare(
+			`INSERT INTO deleted_runs (project_name, run_name, deleted_at)
+			SELECT p.name, r.name, ?2 FROM runs r JOIN projects p ON p.id = r.project_id
+			WHERE ${where}
+			ON CONFLICT (project_name, run_name) DO UPDATE SET deleted_at = excluded.deleted_at`
+		)
+		.bind(param, now);
+
+const deleteRunRows = async (db: D1Database, ids: number[], now: string): Promise<void> => {
+	if (ids.length === 0) {
+		return;
+	}
+	const param = JSON.stringify(ids);
+	await db.batch([
+		markDeleted(db, "r.id IN (SELECT value FROM json_each(?1))", param, now),
+		db.prepare("DELETE FROM runs WHERE id IN (SELECT value FROM json_each(?))").bind(param)
+	]);
+};
+
+const deleteLargeRun = async (db: D1Database, run: RunSize, now: string): Promise<void> => {
+	for (const [table, count] of LINE_TABLES) {
+		for (let end = DELETE_CHUNK_LINES; end < run[count]; end += DELETE_CHUNK_LINES) {
+			await db
+				.prepare(`DELETE FROM ${table} WHERE run_id = ? AND line_num < ?`)
+				.bind(run.id, end)
+				.run();
+		}
+	}
+	await deleteRunRows(db, [run.id], now);
+};
+
+const deleteRunSizes = async (db: D1Database, runs: RunSize[], now: string): Promise<void> => {
+	let group: number[] = [];
+	let groupLines = 0;
+	for (const run of runs) {
+		const lines = run.historyLineCount + run.eventsLineCount + run.logLineCount;
+		if (lines > DELETE_CHUNK_LINES) {
+			await deleteLargeRun(db, run, now);
+			continue;
+		}
+		if (groupLines + lines > DELETE_CHUNK_LINES) {
+			await deleteRunRows(db, group, now);
+			group = [];
+			groupLines = 0;
+		}
+		group.push(run.id);
+		groupLines += lines;
+	}
+	await deleteRunRows(db, group, now);
+};
+
+export const deleteRun = async (db: D1Database, runId: number, now: string): Promise<void> => {
+	const run = await db.prepare(`${RUN_SIZE_SELECT} WHERE id = ?`).bind(runId).first<RunSize>();
+	await deleteRunSizes(db, run ? [run] : [], now);
+};
+
+export const deleteRunsByName = async (
+	db: D1Database,
+	projectId: number,
+	names: string[],
+	now: string
+): Promise<number> => {
+	const { results } = await db
+		.prepare(
+			`${RUN_SIZE_SELECT} WHERE project_id = ? AND name IN (SELECT value FROM json_each(?))`
+		)
+		.bind(projectId, JSON.stringify(names))
+		.all<RunSize>();
+	await deleteRunSizes(db, results, now);
+	return results.length;
+};
+
+export const deleteProject = async (
+	db: D1Database,
+	projectId: number,
+	now: string
+): Promise<void> => {
+	const { results } = await db
+		.prepare(`${RUN_SIZE_SELECT} WHERE project_id = ?`)
+		.bind(projectId)
+		.all<RunSize>();
+	await deleteRunSizes(db, results, now);
+	await db.batch([
+		markDeleted(db, "r.project_id = ?1", projectId, now),
+		db.prepare("DELETE FROM projects WHERE id = ?").bind(projectId)
+	]);
 };
 
 export const runState = (

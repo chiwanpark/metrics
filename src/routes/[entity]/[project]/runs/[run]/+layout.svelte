@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
 	import StateBadge from "#lib/components/StateBadge.svelte";
 	import Time from "#lib/components/Time.svelte";
 	import { formatDuration, runDuration } from "#lib/format.ts";
@@ -20,6 +21,7 @@
 	]);
 
 	let refreshing = $state(false);
+	let deleting = $state(false);
 
 	const refresh = async () => {
 		refreshing = true;
@@ -50,7 +52,22 @@
 		<button class="refresh" onclick={refresh} disabled={refreshing}>
 			{refreshing ? "Refreshing…" : "Refresh"}
 		</button>
+		<button onclick={() => (deleting = true)}>Delete</button>
 	</header>
+	<ConfirmDialog
+		bind:open={deleting}
+		title="Delete run"
+		action="{base}?/delete"
+		confirmLabel="Delete run"
+	>
+		<p>
+			Delete the run <strong>{run.displayName ?? run.name}</strong> (<span class="mono">{
+				run.name
+			}</span>)?
+		</p>
+		<p>This removes its config, summary, metrics, system metrics, and logs.</p>
+		<p>You cannot undo this.</p>
+	</ConfirmDialog>
 	<nav class="tabs">
 		{#each tabs as tab (tab.href)}
 			<a
