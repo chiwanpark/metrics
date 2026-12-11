@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { formatBytes } from "../format";
 	import { artifactVersionPath, runPath } from "../paths";
+	import type { Selection } from "../selection.svelte";
 	import type { ArtifactVersionItem } from "../types";
 	import Time from "./Time.svelte";
 
@@ -9,20 +10,37 @@
 		entity,
 		project,
 		showType = true,
-		showRun = true
+		showRun = true,
+		selection
 	}: {
 		items: ArtifactVersionItem[];
 		entity: string;
 		project: string;
 		showType?: boolean;
 		showRun?: boolean;
+		selection?: Selection<number>;
 	} = $props();
 </script>
 
 <table class="grid">
 	<thead>
 		<tr>
-			<th class="pin">Version</th>
+			<th class="pin">
+				{#if selection}
+					<label class="select">
+						<input
+							type="checkbox"
+							aria-label="Select all versions"
+							checked={selection.all}
+							indeterminate={selection.some}
+							onchange={selection.toggleAll}
+						/>
+						Version
+					</label>
+				{:else}
+					Version
+				{/if}
+			</th>
 			{#if showType}<th>Type</th>{/if}
 			<th>Aliases</th>
 			<th class="num">Files</th>
@@ -34,11 +52,29 @@
 	</thead>
 	<tbody>
 		{#each items as item (item.id)}
+			{@const label = `${item.name}:v${item.versionIndex}`}
+			{@const href = artifactVersionPath(
+				entity,
+				project,
+				item.type,
+				item.name,
+				`v${item.versionIndex}`
+			)}
 			<tr>
 				<td class="pin">
-					<a
-						href={artifactVersionPath(entity, project, item.type, item.name, `v${item.versionIndex}`)}
-					>{item.name}:v{item.versionIndex}</a>
+					{#if selection}
+						<span class="select">
+							<input
+								type="checkbox"
+								aria-label="Select {label}"
+								value={item.versionIndex}
+								bind:group={selection.selected}
+							/>
+							<a {href}>{label}</a>
+						</span>
+					{:else}
+						<a {href}>{label}</a>
+					{/if}
 				</td>
 				{#if showType}<td>{item.type}</td>{/if}
 				<td title={item.aliases.join(", ")}>

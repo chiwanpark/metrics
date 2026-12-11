@@ -1,8 +1,8 @@
 import { readPageQuery } from "#lib/paging.ts";
 import { artifactsPath } from "#lib/paths.ts";
+import { checkEntity, readIntegerSelection } from "#lib/server/actions.ts";
 import { listArtifactVersions } from "#lib/server/artifact-viewer.ts";
-import { deleteCollection, findCollection } from "#lib/server/artifacts.ts";
-import { getEntityName } from "#lib/server/config.ts";
+import { deleteArtifactVersions, deleteCollection, findCollection } from "#lib/server/artifacts.ts";
 import { getDB } from "#lib/server/db.ts";
 import { ArtifactStorage } from "#lib/server/storage.ts";
 import { error, redirect } from "@sveltejs/kit";
@@ -23,10 +23,28 @@ export const load: PageServerLoad = async ({ params, url }) => {
 };
 
 export const actions = {
-	delete: async ({ params, url }) => {
-		if (params.entity !== getEntityName()) {
-			error(404, `Entity "${params.entity}" does not exist`);
+	deleteVersions: async ({ params, request, url }) => {
+		checkEntity(params.entity);
+		const versions = await readIntegerSelection(request, "version", "version");
+		if (!Array.isArray(versions)) {
+			return versions;
 		}
+		const db = getDB();
+		const collection = await findCollection(db, params.project, params.name);
+		if (!collection || collection.typeName !== params.type) {
+			error(404, `Artifact "${params.project}/${params.name}" does not exist`);
+		}
+		const deleted = await deleteArtifactVersions(
+			db,
+			new ArtifactStorage(db, url.origin),
+			collection.id,
+			versions,
+			new Date().toISOString()
+		);
+		return { deleted };
+	},
+	delete: async ({ params, url }) => {
+		checkEntity(params.entity);
 		const db = getDB();
 		const collection = await findCollection(db, params.project, params.name);
 		if (collection && collection.typeName === params.type) {

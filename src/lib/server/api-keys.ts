@@ -25,6 +25,10 @@ export const createApiKey = async (db: D1Database): Promise<string> => {
 	return apiKey;
 };
 
-export const deleteApiKey = async (db: D1Database, id: number): Promise<void> => {
-	await db.prepare("DELETE FROM api_keys WHERE id = ?").bind(id).run();
+export const deleteApiKeys = async (db: D1Database, ids: number[]): Promise<number> => {
+	const result = await db
+		.prepare("DELETE FROM api_keys WHERE id IN (SELECT value FROM json_each(?))")
+		.bind(JSON.stringify(ids))
+		.run();
+	return result.meta.changes;
 };
