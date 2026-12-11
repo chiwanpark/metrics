@@ -2,6 +2,12 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.3.0
+
+### Added
+
+- Delete multiple items at once in the viewer ([afb1be0](https://github.com/chiwanpark/metrics/commit/afb1be0c306e8850a28ae25865d903da14d03063))
+
 ## 0.2.1
 
 ### Fixed
