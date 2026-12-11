@@ -77,7 +77,7 @@ export const executeGraphQL = async (
 		rootValue: {},
 		contextValue: context,
 		variableValues: request.variables as Record<string, unknown> | null | undefined,
-		operationName: request.operationName as string | null | undefined,
+		operationName: (request.operationName as string | null | undefined) || null,
 		fieldResolver
 	});
 	return {
