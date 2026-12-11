@@ -1,4 +1,5 @@
-import type { GraphQLFieldResolver } from "graphql";
+import { deleteProjectArtifacts, deleteRunArtifacts } from "../artifacts";
+import { UserError } from "../errors";
 import { fromGlobalId, toGlobalId } from "../global-id";
 import { isJsonObject, parseLooseJson } from "../loose-json";
 import {
@@ -20,13 +21,10 @@ import {
 	updateRun,
 	upsertRun
 } from "../runs";
+import { artifactResolvers } from "./artifact-resolvers";
+import { checkEntity, checkJsonObject, type Context, type ResolverMap } from "./context";
 
-export interface Context {
-	db: D1Database;
-	entityName: string;
-}
-
-export class UserError extends Error {}
+export { type Context, UserError };
 
 interface EntitySource {
 	name: string;
@@ -78,6 +76,7 @@ interface RewindRunInput {
 
 interface DeleteRunInput {
 	id: string;
+	deleteArtifacts?: boolean | null;
 	clientMutationId?: string | null;
 }
 
@@ -97,7 +96,10 @@ const DEFAULT_PROJECT = "uncategorized";
 const REWIND_METRIC = "_step";
 const TAIL_LINES = 10;
 const MAX_LOG_LINES = 10_000;
-const SERVER_FEATURES = [{ name: "STRUCTURED_CONSOLE_LOGS", isEnabled: true }];
+const SERVER_FEATURES = [
+	{ name: "STRUCTURED_CONSOLE_LOGS", isEnabled: true },
+	{ name: "USE_ARTIFACT_WITH_ENTITY_AND_PROJECT_INFORMATION", isEnabled: true }
+];
 const RUN_NAME_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 const generateRunName = (): string =>
@@ -105,30 +107,6 @@ const generateRunName = (): string =>
 		crypto.getRandomValues(new Uint8Array(8)),
 		(b) => RUN_NAME_ALPHABET[b % RUN_NAME_ALPHABET.length]
 	).join("");
-
-const checkEntity = (entityName: string | null | undefined, context: Context): void => {
-	if (entityName && entityName !== context.entityName) {
-		throw new UserError(
-			`entity "${entityName}" does not exist; this server has only entity "${context.entityName}"`
-		);
-	}
-};
-
-const checkJsonObject = (value: string | null | undefined, field: string): string | null => {
-	if (value === null || value === undefined) {
-		return null;
-	}
-	let parsed: unknown;
-	try {
-		parsed = parseLooseJson(value);
-	} catch {
-		throw new UserError(`${field} is not valid JSON`);
-	}
-	if (!isJsonObject(parsed)) {
-		throw new UserError(`${field} must be a JSON object`);
-	}
-	return value;
-};
 
 const toRunFields = (input: UpsertBucketInput): RunFields => ({
 	displayName: input.displayName ?? null,
@@ -345,6 +323,9 @@ const mutation = {
 		if (!existing) {
 			throw new UserError(`run ${input.id} does not exist`);
 		}
+		if (input.deleteArtifacts) {
+			await deleteRunArtifacts(context.db, context.storage, existing.id);
+		}
 		await deleteRun(context.db, existing.id, new Date().toISOString());
 		return { clientMutationId: input.clientMutationId };
 	},
@@ -355,6 +336,7 @@ const mutation = {
 		if (!existing) {
 			throw new UserError(`project ${input.id} does not exist`);
 		}
+		await deleteProjectArtifacts(context.db, context.storage, existing.id);
 		await deleteProject(context.db, existing.id, new Date().toISOString());
 		return { success: true, clientMutationId: input.clientMutationId };
 	}
@@ -395,6 +377,10 @@ const run = {
 	state: (source: RunRow) => runState(source, Date.now()),
 	config: (source: RunRow) => source.config ?? "{}",
 	summaryMetrics: (source: RunRow) => source.summaryMetrics ?? "{}",
+	readOnly: () => false,
+	systemMetrics: () => "{}",
+	historyKeys: (source: RunRow) =>
+		JSON.stringify({ keys: {}, lastStep: Math.max(source.historyLineCount - 1, 0) }),
 	wandbConfig: (source: RunRow, args: { keys?: string[] | null }) =>
 		selectWandbConfig(source.config, args.keys),
 	tags: (source: RunRow) => JSON.parse(source.tags) as string[],
@@ -411,14 +397,17 @@ const run = {
 		JSON.stringify(await readLineTail(context.db, "events", source.id, TAIL_LINES))
 };
 
-export const resolvers: Record<
-	string,
-	Record<string, GraphQLFieldResolver<never, Context, never>>
-> = {
-	Query: query,
-	Mutation: mutation,
+const merge = (base: ResolverMap, extra: ResolverMap | undefined): ResolverMap => ({
+	...base,
+	...extra
+});
+
+export const resolvers: Record<string, ResolverMap> = {
+	...artifactResolvers,
+	Query: merge(query, artifactResolvers.Query),
+	Mutation: merge(mutation, artifactResolvers.Mutation),
 	User: user,
-	Entity: entity,
-	Project: project,
-	Run: run
+	Entity: merge(entity, artifactResolvers.Entity),
+	Project: merge(project, artifactResolvers.Project),
+	Run: merge(run, artifactResolvers.Run)
 };

@@ -55,7 +55,7 @@ const parseTags = (tags: string): string[] => {
 	}
 };
 
-const parseObject = (text: string | null): Record<string, unknown> => {
+export const parseObject = (text: string | null): Record<string, unknown> => {
 	if (text === null) {
 		return {};
 	}
@@ -77,7 +77,7 @@ const flatten = (value: unknown, key: string, out: Entry[]): void => {
 	out.push([key, value]);
 };
 
-const toEntries = (object: Record<string, unknown>): Entry[] => {
+export const toEntries = (object: Record<string, unknown>): Entry[] => {
 	const entries: Entry[] = [];
 	flatten(object, "", entries);
 	return entries.toSorted(([a], [b]) => compareKeys(a, b));

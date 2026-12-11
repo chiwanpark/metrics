@@ -17,7 +17,8 @@
 		{ href: `${base}/charts`, label: "Charts", count: null },
 		{ href: `${base}/logs`, label: "Logs", count: run.logLineCount },
 		{ href: `${base}/metrics`, label: "Metrics", count: run.historyLineCount },
-		{ href: `${base}/system`, label: "System", count: run.eventsLineCount }
+		{ href: `${base}/system`, label: "System", count: run.eventsLineCount },
+		{ href: `${base}/artifacts`, label: "Artifacts", count: data.artifactCount }
 	]);
 
 	let refreshing = $state(false);
@@ -64,7 +65,10 @@
 				run.name
 			}</span>)?
 		</p>
-		<p>This removes its config, summary, metrics, system metrics, and logs.</p>
+		<p>
+			This removes its config, summary, metrics, system metrics, and logs. Its artifacts stay in the
+			project.
+		</p>
 		<p>You cannot undo this.</p>
 	</ConfirmDialog>
 	<nav class="tabs">

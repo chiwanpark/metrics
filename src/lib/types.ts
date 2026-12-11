@@ -84,3 +84,50 @@ export interface ApiKeyItem {
 	id: number;
 	createdAt: string;
 }
+
+export interface ArtifactCollectionItem {
+	name: string;
+	type: string;
+	description: string | null;
+	versionCount: number;
+	latestVersion: number | null;
+	size: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface ArtifactVersionItem {
+	id: number;
+	name: string;
+	type: string;
+	versionIndex: number;
+	aliases: string[];
+	digest: string;
+	description: string | null;
+	size: number;
+	fileCount: number;
+	createdAt: string;
+	runName: string | null;
+	runDisplayName: string | null;
+}
+
+export interface ArtifactRunItem {
+	name: string;
+	displayName: string | null;
+	usedAt: string;
+}
+
+export interface ArtifactDetails {
+	version: ArtifactVersionItem;
+	tags: string[];
+	metadata: Entry[];
+	ttlDurationSeconds: number | null;
+	usedBy: ArtifactRunItem[];
+}
+
+export interface ArtifactFileItem {
+	name: string;
+	digest: string;
+	size: number | null;
+	ref: string | null;
+}

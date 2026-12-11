@@ -73,6 +73,18 @@ export const formatDuration = (seconds: number): string => {
 	return `${minutes}m ${pad(total % 60)}s`;
 };
 
+const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
+
+export const formatBytes = (bytes: number): string => {
+	let value = bytes;
+	let unit = 0;
+	while (Math.abs(value) >= 1024 && unit < BYTE_UNITS.length - 1) {
+		value /= 1024;
+		unit++;
+	}
+	return unit === 0 ? `${value} B` : `${value.toFixed(value < 10 ? 2 : 1)} ${BYTE_UNITS[unit]}`;
+};
+
 export const runDuration = (run: {
 	createdAt: string;
 	updatedAt: string;
