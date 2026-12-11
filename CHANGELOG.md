@@ -2,6 +2,16 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.2.0
+
+### Added
+
+- Store W&B artifacts in Cloudflare R2 ([ca96d52](https://github.com/chiwanpark/metrics/commit/ca96d524d9c092a4f9d90ba585fc6d70c86af1e1))
+
+### Fixed
+
+- Accept GraphQL requests with an empty operation name ([ca1b5b2](https://github.com/chiwanpark/metrics/commit/ca1b5b292db6a11103df71c0e095b36a40ff9b0d))
+
 ## 0.1.0
 
 ### Added
