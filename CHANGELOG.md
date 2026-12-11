@@ -2,6 +2,12 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.2.1
+
+### Fixed
+
+- Send a Content-Type with artifact uploads ([3b3d197](https://github.com/chiwanpark/metrics/commit/3b3d197031b580eee0fbe6b0f1cfef5477128005))
+
 ## 0.2.0
 
 ### Added
