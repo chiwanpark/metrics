@@ -74,7 +74,7 @@ The Logs tab shows the last page of the console output by default and scrolls to
 
 The Artifacts link on a project page lists the artifacts of the project. `/<entity>/<project>/artifacts/<type>/<name>` lists the versions of an artifact, and `/<entity>/<project>/artifacts/<type>/<name>/<version or alias>` shows a version with its aliases, tags, metadata, the runs that use it, and its files. Click a file to download it.
 
-To delete a run, click Delete on the run page. Its artifacts stay in the project. To delete more runs of a project, select them in the runs table and click Delete. To delete a project and all its runs and artifacts, click Delete project on the project page and type the project name. To delete an artifact version or an artifact with all its versions, click Delete on its page. You cannot undo a deletion.
+To delete a run, click Delete on the run page. Its artifacts stay in the project. To delete a project and all its runs and artifacts, click Delete project on the project page and type the project name. To delete an artifact version or an artifact with all its versions, click Delete on its page. To delete several items at once, select them in a list and click Delete in the toolbar: runs in the runs table of a project, projects in the project list, artifacts in the artifact list of a project, and versions in the version list of an artifact. To delete several projects or artifacts, type the text that the dialog shows. You cannot undo a deletion.
 
 Each person who can open the viewer can also delete data and create or delete API keys. Use the Access policy to control who can open the viewer.
 
@@ -85,7 +85,7 @@ The server has one user and one entity. Set the entity name in `vars.ENTITY_NAME
 All API keys belong to this user. The API keys page (`/api-keys`, the API keys link at the top of the viewer) shows the ID and the creation time of each API key.
 
 - To create an API key, click New API key. The page shows the new key only one time, because the server keeps only a hash of each key. Copy the key before you close the message or open another page.
-- To delete an API key, click Delete in its row. Programs that use the key can no longer send data to the server.
+- To delete an API key, click Delete in its row. To delete several keys, select them and click Delete in the toolbar. Programs that use a deleted key can no longer send data to the server.
 
 You can also use these commands. Add `--remote` to use the remote database:
 

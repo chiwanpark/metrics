@@ -996,6 +996,27 @@ const selectIds = async (db: D1Database, sql: string, param: number): Promise<nu
 	return results.map((row) => row.id);
 };
 
+export const deleteArtifactVersions = async (
+	db: D1Database,
+	storage: ArtifactStorage,
+	collectionId: number,
+	versionIndexes: number[],
+	now: string
+): Promise<number> => {
+	const { results } = await db
+		.prepare(
+			`SELECT id FROM artifacts
+			WHERE collection_id = ? AND version_index IN (SELECT value FROM json_each(?))`
+		)
+		.bind(collectionId, JSON.stringify(versionIndexes))
+		.all<{ id: number }>();
+	await deleteArtifacts(db, storage, results.map((row) => row.id));
+	if (results.length > 0) {
+		await repairLatestAlias(db, collectionId, now);
+	}
+	return results.length;
+};
+
 export const deleteRunArtifacts = async (
 	db: D1Database,
 	storage: ArtifactStorage,

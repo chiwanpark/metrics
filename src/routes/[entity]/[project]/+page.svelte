@@ -5,23 +5,17 @@
 	import Time from "#lib/components/Time.svelte";
 	import { formatDuration, runDuration } from "#lib/format.ts";
 	import { artifactsPath, runPath } from "#lib/paths.ts";
+	import { Selection } from "#lib/selection.svelte.ts";
 	import type { PageProps } from "./$types";
 
 	let { data, params }: PageProps = $props();
 
 	const runs = $derived(data.runs);
 
-	let selected = $state<string[]>([]);
+	const selection = new Selection(() => runs.items.map((run) => run.name));
+	const selected = $derived(selection.items);
 	let deletingRuns = $state(false);
 	let deletingProject = $state(false);
-
-	const visible = $derived(new Set(runs.items.map((run) => run.name)));
-	const selection = $derived(selected.filter((name) => visible.has(name)));
-	const allSelected = $derived(runs.items.length > 0 && selection.length === runs.items.length);
-
-	const toggleAll = () => {
-		selected = allSelected ? [] : runs.items.map((run) => run.name);
-	};
 </script>
 
 <svelte:head>
@@ -35,10 +29,10 @@
 		<a href={artifactsPath(params.entity, params.project)}>Artifacts</a>
 	</nav>
 	<span class="muted">{runs.total.toLocaleString("en-US")} runs</span>
-	{#if selection.length > 0}
+	{#if selected.length > 0}
 		<button onclick={() => (deletingRuns = true)}>
-			Delete {selection.length.toLocaleString("en-US")}
-			{selection.length === 1 ? "run" : "runs"}
+			Delete {selected.length.toLocaleString("en-US")}
+			{selected.length === 1 ? "run" : "runs"}
 		</button>
 	{/if}
 	<Pager page={runs.page} pages={runs.pages} size={runs.size} total={runs.total} unit="runs" />
@@ -46,19 +40,19 @@
 </div>
 <ConfirmDialog
 	bind:open={deletingRuns}
-	title={selection.length === 1 ? "Delete run" : "Delete runs"}
+	title={selected.length === 1 ? "Delete run" : "Delete runs"}
 	action="?/deleteRuns"
-	confirmLabel={selection.length === 1 ? "Delete run" : `Delete ${selection.length} runs`}
-	onDone={() => (selected = [])}
+	confirmLabel={selected.length === 1 ? "Delete run" : `Delete ${selected.length} runs`}
+	onDone={selection.clear}
 >
 	<p>
-		Delete {selection.length === 1 ? "the selected run" : `${selection.length} selected runs`}
+		Delete {selected.length === 1 ? "the selected run" : `${selected.length} selected runs`}
 		from <strong>{params.project}</strong>?
 	</p>
 	<p>This removes their config, summary, metrics, system metrics, and logs.</p>
 	<p>You cannot undo this.</p>
 	{#snippet fields()}
-		{#each selection as name (name)}
+		{#each selected as name (name)}
 			<input type="hidden" name="run" value={name} />
 		{/each}
 	{/snippet}
@@ -89,9 +83,9 @@
 							<input
 								type="checkbox"
 								aria-label="Select all runs"
-								checked={allSelected}
-								indeterminate={selection.length > 0 && !allSelected}
-								onchange={toggleAll}
+								checked={selection.all}
+								indeterminate={selection.some}
+								onchange={selection.toggleAll}
 							/>
 							Name
 						</label>
@@ -118,7 +112,7 @@
 									type="checkbox"
 									aria-label="Select {run.displayName ?? run.name}"
 									value={run.name}
-									bind:group={selected}
+									bind:group={selection.selected}
 								/>
 								<a {href}>{run.displayName ?? run.name}</a>
 							</span>
@@ -147,22 +141,3 @@
 		</table>
 	{/if}
 </div>
-
-<style>
-	.select {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		min-width: 0;
-	}
-
-	.select a {
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-
-	.select input {
-		flex: none;
-		margin: 0;
-	}
-</style>

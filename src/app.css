@@ -198,6 +198,23 @@ table.grid .num {
 	text-align: right;
 }
 
+.select {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.select a {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.select input {
+	flex: none;
+	margin: 0;
+}
+
 .empty {
 	padding: 24px 12px;
 	color: var(--fg-muted);
