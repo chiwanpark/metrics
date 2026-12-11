@@ -2,7 +2,7 @@
 	import "../app.css";
 	import favicon from "#lib/assets/favicon.svg";
 	import { clock } from "#lib/clock.svelte.ts";
-	import { entityPath, projectPath, runPath } from "#lib/paths.ts";
+	import { artifactPath, artifactsPath, entityPath, projectPath, runPath } from "#lib/paths.ts";
 	import { page } from "$app/state";
 	import { onMount } from "svelte";
 	import type { LayoutProps } from "./$types";
@@ -33,6 +33,14 @@
 				{#if params.project && params.run}
 					<span class="sep">/</span>
 					<a href={runPath(params.entity, params.project, params.run)}>{params.run}</a>
+				{/if}
+				{#if params.project && params.type && params.name}
+					<span class="sep">/</span>
+					<a href={artifactsPath(params.entity, params.project)}>artifacts</a>
+					<span class="sep">/</span>
+					<a href={artifactPath(params.entity, params.project, params.type, params.name)}>{
+						params.name
+					}</a>
 				{/if}
 			</nav>
 		{/if}

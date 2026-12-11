@@ -7,3 +7,20 @@ export const projectPath = (entity: string, project: string): string =>
 
 export const runPath = (entity: string, project: string, run: string): string =>
 	`${projectPath(entity, project)}/runs/${segment(run)}`;
+
+export const artifactsPath = (entity: string, project: string): string =>
+	`${projectPath(entity, project)}/artifacts`;
+
+export const artifactPath = (entity: string, project: string, type: string, name: string): string =>
+	`${artifactsPath(entity, project)}/${segment(type)}/${segment(name)}`;
+
+export const artifactVersionPath = (
+	entity: string,
+	project: string,
+	type: string,
+	name: string,
+	version: string
+): string => `${artifactPath(entity, project, type, name)}/${segment(version)}`;
+
+export const artifactFilePath = (versionPath: string, file: string): string =>
+	`${versionPath}/files/${file.split("/").map(segment).join("/")}`;

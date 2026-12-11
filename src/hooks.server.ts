@@ -6,7 +6,10 @@ import type { Handle } from "@sveltejs/kit/hooks";
 const UNGUARDED_ROUTES = new Set<string | null>([
 	null,
 	"/graphql",
-	"/files/[entity]/[project]/[run]/file_stream"
+	"/files/[entity]/[project]/[run]/file_stream",
+	"/sdk/objects/[...key]",
+	"/artifactsV2/[...path]",
+	"/artifacts/[entity]/[digest]"
 ]);
 
 export const handle: Handle = async ({ event, resolve }) => {

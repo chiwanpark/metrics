@@ -109,7 +109,7 @@ type RunSizeCount = Exclude<keyof RunSize, "id">;
 
 export const CRASH_TIMEOUT_MS = 5 * 60 * 1000;
 
-const RUN_SELECT = `SELECT
+export const RUN_SELECT = `SELECT
 	r.id, r.project_id AS projectId, p.name AS projectName, r.name,
 	r.display_name AS displayName, r.description, r.notes, r.state, r.config,
 	r.summary_metrics AS summaryMetrics, r.tags, r.group_name AS groupName, r.job_type AS jobType,
@@ -207,7 +207,11 @@ export const findProject = (db: D1Database, name: string): Promise<ProjectRow | 
 export const findProjectById = (db: D1Database, id: number): Promise<ProjectRow | null> =>
 	db.prepare(`${PROJECT_SELECT} WHERE id = ?`).bind(id).first<ProjectRow>();
 
-const ensureProject = async (db: D1Database, name: string, now: string): Promise<ProjectRow> => {
+export const ensureProject = async (
+	db: D1Database,
+	name: string,
+	now: string
+): Promise<ProjectRow> => {
 	const project = await db
 		.prepare(
 			`INSERT INTO projects (name, created_at) VALUES (?, ?)

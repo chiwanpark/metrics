@@ -37,10 +37,11 @@ jobs:
     - name: Set the deployment configuration
       env:
         D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
         ACCESS_TEAM_DOMAIN: ${{ secrets.ACCESS_TEAM_DOMAIN }}
         ACCESS_AUD: ${{ secrets.ACCESS_AUD }}
       run: |
-        for name in D1_DATABASE_ID ACCESS_TEAM_DOMAIN ACCESS_AUD; do
+        for name in D1_DATABASE_ID R2_BUCKET_NAME ACCESS_TEAM_DOMAIN ACCESS_AUD; do
           if [ -z "${!name}" ]; then
             echo "::error::Set the $name secret."
             exit 1
@@ -50,6 +51,10 @@ jobs:
         grep -qF "\"database_id\": \"$placeholder\"" wrangler.jsonc
         sed -i "s/\"database_id\": \"$placeholder\"/\"database_id\": \"$D1_DATABASE_ID\"/" wrangler.jsonc
         grep -qF "\"database_id\": \"$D1_DATABASE_ID\"" wrangler.jsonc
+        placeholder=r2-bucket-name-placeholder
+        grep -qF "\"bucket_name\": \"$placeholder\"" wrangler.jsonc
+        sed -i "s/\"bucket_name\": \"$placeholder\"/\"bucket_name\": \"$R2_BUCKET_NAME\"/" wrangler.jsonc
+        grep -qF "\"bucket_name\": \"$R2_BUCKET_NAME\"" wrangler.jsonc
     - name: Apply D1 migrations
       env:
         CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

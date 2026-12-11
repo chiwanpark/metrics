@@ -1,6 +1,6 @@
 # metrics
 
-A lightweight training metric viewer compatible with Weights & Biases. It is a SvelteKit app running on Cloudflare Workers that serves both the web viewer and the HTTP API, and stores data in Cloudflare D1.
+A lightweight training metric viewer compatible with Weights & Biases. It is a SvelteKit app running on Cloudflare Workers that serves both the web viewer and the HTTP API, stores data in Cloudflare D1, and stores artifact files in Cloudflare R2.
 
 ## Layout
 
@@ -9,7 +9,7 @@ A lightweight training metric viewer compatible with Weights & Biases. It is a S
 ├── migrations/           D1 schema migrations
 ├── src/lib/server/       Server-only modules (D1 access, etc.)
 ├── src/routes/           Viewer pages and HTTP API
-└── wrangler.jsonc        Worker and D1 binding configuration
+└── wrangler.jsonc        Worker, D1, and R2 binding configuration
 ```
 
 ## Prerequisites
@@ -52,9 +52,19 @@ The script writes the projects `demo-mnist`, `demo-llm-finetune`, and `demo-empt
 
 To remove the dummy data, run `pnpm db:seed:local --clean`.
 
+## R2 bucket
+
+Artifact files are in an R2 bucket (the `ARTIFACTS` binding). Create it once before the first deployment. `pnpm dev` uses a local bucket and does not need it.
+
+```sh
+pnpm wrangler r2 bucket create <bucket name>
+```
+
+The repository keeps a placeholder `bucket_name` in `wrangler.jsonc`. To deploy from your computer, set `bucket_name` to the name of your bucket, but do not commit it.
+
 ## Viewer
 
-Open `http://localhost:5173/` after `pnpm dev`. The viewer uses the same URLs as W&B run links: `/<entity>/<project>` shows the runs of a project, and `/<entity>/<project>/runs/<run>` shows a run. A run page has five tabs: Overview (metadata, config, and summary), Charts, Logs (the stdout and stderr of the run), Metrics (the rows from `run.log()`), and System (the system metrics). The viewer does not require an API key. In a deployment, users sign in with Cloudflare Access (see [Cloudflare Access](#cloudflare-access)).
+Open `http://localhost:5173/` after `pnpm dev`. The viewer uses the same URLs as W&B run links: `/<entity>/<project>` shows the runs of a project, and `/<entity>/<project>/runs/<run>` shows a run. A run page has six tabs: Overview (metadata, config, and summary), Charts, Logs (the stdout and stderr of the run), Metrics (the rows from `run.log()`), System (the system metrics), and Artifacts (the artifact versions that the run logged and used). The viewer does not require an API key. In a deployment, users sign in with Cloudflare Access (see [Cloudflare Access](#cloudflare-access)).
 
 The Charts tab shows a line chart for each numeric metric, grouped in sections by the prefix before the first `/`, and a System section for the system metrics. Keys that differ only in a number segment, such as `system.gpu.0.gpu` and `system.gpu.1.gpu`, share one chart. A run with more than 500 metric lines or 250 system metric lines is sampled: each point is the mean of a range of lines, and a band shows the min and max of the metric values. Drag across a chart to zoom in, and double-click to zoom out. The hover position and zoom apply to all charts of the metrics or of the system metrics.
 
@@ -62,7 +72,9 @@ The X-axis toggle selects Step or Wall time. With Step, the metric charts use `_
 
 The Logs tab shows the last page of the console output by default and scrolls to the end. Lines from stderr have a red mark, and ANSI colors show as colors. You can search the lines (not case-sensitive), show only stdout or stderr, and hide the timestamps. The browser keeps the timestamp selection.
 
-To delete a run, click Delete on the run page. To delete more runs of a project, select them in the runs table and click Delete. To delete a project and all its runs, click Delete project on the project page and type the project name. You cannot undo a deletion.
+The Artifacts link on a project page lists the artifacts of the project. `/<entity>/<project>/artifacts/<type>/<name>` lists the versions of an artifact, and `/<entity>/<project>/artifacts/<type>/<name>/<version or alias>` shows a version with its aliases, tags, metadata, the runs that use it, and its files. Click a file to download it.
+
+To delete a run, click Delete on the run page. Its artifacts stay in the project. To delete more runs of a project, select them in the runs table and click Delete. To delete a project and all its runs and artifacts, click Delete project on the project page and type the project name. To delete an artifact version or an artifact with all its versions, click Delete on its page. You cannot undo a deletion.
 
 Each person who can open the viewer can also delete data and create or delete API keys. Use the Access policy to control who can open the viewer.
 
@@ -105,10 +117,36 @@ Each SDK process writes its rows under its own segment ID, so processes that wri
 
 A `running` run with no request for 5 minutes shows as `crashed`.
 
+### Artifacts
+
+`run.log_artifact()`, `run.use_artifact()`, `artifact.download()`, and the artifact methods of `wandb.Api()`, for example `api.artifact("<project>/<name>:<version or alias>")`, `api.artifacts()`, `api.artifact_collections()`, `run.logged_artifacts()`, `artifact.save()`, and `artifact.delete()`, work with the server. A new version that has the same files as the latest version is not saved again, as in W&B. Each version gets the alias `latest` when it is the newest version.
+
+The server keeps each file once in R2 under the MD5 digest of its content, so versions with the same file share it. When you delete a version, the server deletes its files that no other version uses.
+
+The SDK uploads and downloads files with signed URLs that stay valid for 24 hours. By default, the URLs point to the Worker (`/sdk/objects/...`), which reads and writes R2. A Worker request body can be at most 100 MB on the Free and Pro plans, and the SDK uploads a file in parts only when it is 2 GiB or larger. Thus, without the secrets below, the upload of a file between 100 MB and 2 GiB fails. To upload and download files directly to and from R2, without this limit, create an R2 API token with Object Read & Write permission for the bucket, and set these secrets:
+
+```sh
+pnpm wrangler secret put R2_ACCOUNT_ID
+pnpm wrangler secret put R2_BUCKET_NAME
+pnpm wrangler secret put R2_ACCESS_KEY_ID
+pnpm wrangler secret put R2_SECRET_ACCESS_KEY
+```
+
+`R2_BUCKET_NAME` is the name of the bucket of the `ARTIFACTS` binding. The server then gives the SDK presigned URLs of the R2 S3 API (`<account id>.r2.cloudflarestorage.com`). `pnpm dev` ignores these secrets, because its `ARTIFACTS` binding is a local bucket.
+
+The server does not support these W&B features:
+
+- Artifact digests with xxHash. The server tells the SDK to use MD5.
+- Incremental artifacts (`incremental=True`) and distributed artifacts (`run.upsert_artifact()` and `run.finish_artifact()`).
+- Linking artifacts to the registry or to portfolios (`run.link_artifact()` and `artifact.link()`).
+- Artifact TTL. The server keeps the TTL but does not delete expired versions.
+
+References (`artifact.add_reference()`) keep only the URI and the digest. The SDK reads the files of a reference from its URI.
+
 ### Deleting runs and projects with the API
 
-- The `deleteRun(input: {id})` mutation deletes a run. It has the same form as the `DeleteRun` operation of `Run.delete()` in `wandb.Api()`. `id` is the `id` of the run in GraphQL. The server ignores `deleteArtifacts`.
-- The `deleteModel(input: {id})` mutation deletes a project and all its runs. `id` is the `id` of the project in GraphQL.
+- The `deleteRun(input: {id, deleteArtifacts})` mutation deletes a run. It has the same form as the `DeleteRun` operation of `Run.delete()` in `wandb.Api()`. `id` is the `id` of the run in GraphQL. With `deleteArtifacts: true`, it also deletes the artifact versions that the run logged.
+- The `deleteModel(input: {id})` mutation deletes a project and all its runs and artifacts. `id` is the `id` of the project in GraphQL.
 
 The server keeps the IDs of deleted runs in `deleted_runs`, as W&B does. You cannot use the ID of a deleted run again in the same project: `wandb.init(id=...)` fails with an error. Thus an SDK process that writes to a run that you delete cannot make the run again. The process stops the upload and continues to train.
 
@@ -118,7 +156,7 @@ GitHub Actions deploys each published release to Cloudflare. The repository is p
 
 The Worker serves only the custom domain `metrics.chiwanpark.com` (`routes` in `wrangler.jsonc`). Cloudflare makes the DNS record and the certificate of the domain. The `workers.dev` URL and the preview URLs are off. To use a different hostname, change `routes`, and change the hostnames of the Access applications.
 
-You can also deploy from your computer. Set `database_id` in `wrangler.jsonc` first, and do not commit it:
+You can also deploy from your computer. Set `database_id` and `bucket_name` in `wrangler.jsonc` first, and do not commit them:
 
 ```sh
 pnpm db:migrate:remote
@@ -149,23 +187,24 @@ gh workflow run deploy.yaml -f tag=v<version>
 
 The Deploy workflow uses the GitHub environment `production`. Add these secrets to the environment or to the repository. Use secrets, not variables, because GitHub shows the logs of a public repository to everyone and masks only secrets:
 
-- `CLOUDFLARE_API_TOKEN`: an API token with the permissions Account › Workers Scripts › Edit, Account › D1 › Edit, and Zone › Workers Routes › Edit for the zone of the custom domain. Make the token from the "Edit Cloudflare Workers" template and add the D1 permission.
+- `CLOUDFLARE_API_TOKEN`: an API token with the permissions Account › Workers Scripts › Edit, Account › D1 › Edit, Account › Workers R2 Storage › Edit, and Zone › Workers Routes › Edit for the zone of the custom domain. Make the token from the "Edit Cloudflare Workers" template and add the D1 permission.
 - `CLOUDFLARE_ACCOUNT_ID`: the ID of your Cloudflare account.
 - `D1_DATABASE_ID`: the ID of the D1 database. The workflow writes it into `wrangler.jsonc` in place of the placeholder before the migrations and the deployment.
+- `R2_BUCKET_NAME`: the name of the R2 bucket for artifact files. The workflow writes it into `wrangler.jsonc` in place of the placeholder.
 - `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`: the Cloudflare Access settings (see [Cloudflare Access](#cloudflare-access)). The workflow gives them to `wrangler deploy` with `--var`.
 
-If one of the last three secrets is missing, the Deploy workflow stops before it changes the database or the Worker.
+If one of the last four secrets is missing, the Deploy workflow stops before it changes the database or the Worker.
 
 The Release workflow opens pull requests with `GITHUB_TOKEN`. In the repository settings, under Actions › General › Workflow permissions, select "Allow GitHub Actions to create and approve pull requests".
 
 ### Cloudflare Access
 
-The viewer requires Cloudflare Access authentication. The API endpoints (`/graphql` and `/files/<entity>/<project>/<run>/file_stream`) use API keys and do not require Cloudflare Access, so the W&B SDK can send data.
+The viewer requires Cloudflare Access authentication. The API endpoints (`/graphql`, `/files/<entity>/<project>/<run>/file_stream`, `/artifactsV2/...`, and `/artifacts/<entity>/<digest>`) use API keys, and the artifact file URLs (`/sdk/objects/...`) use signatures. They do not require Cloudflare Access, so the W&B SDK can send and read data.
 
 To set up Cloudflare Access:
 
 1. In Cloudflare One, create a self-hosted Access application for the hostname of the Worker. Add an Allow policy for the users of the viewer.
-2. Create a second self-hosted Access application with the destinations `<hostname>/graphql`, `<hostname>/files/*`, and `<hostname>/sdk/*`. Add a Bypass policy that includes Everyone. Access uses the application with the most specific path, so the SDK can send requests to these paths without a sign-in.
+2. Create a second self-hosted Access application with the destinations `<hostname>/graphql`, `<hostname>/files/*`, `<hostname>/sdk/*`, `<hostname>/artifactsV2/*`, and `<hostname>/artifacts/*`. Add a Bypass policy that includes Everyone. Access uses the application with the most specific path, so the SDK can send requests to these paths without a sign-in.
 3. Set the secret `ACCESS_TEAM_DOMAIN` to your team domain (for example `<team>.cloudflareaccess.com`), and set the secret `ACCESS_AUD` to the Application Audience (AUD) tag of the first application. Keep the empty values in `wrangler.jsonc`.
 
 For each viewer request, the Worker checks the signature, the issuer, the audience, and the expiry time of the token in the `Cf-Access-Jwt-Assertion` header. If the token is missing or not valid, the Worker returns 403. Thus a request that does not go through the Access application, for example to a `workers.dev` URL or a preview URL, cannot open the viewer. Add these hostnames to the Access applications if you use them.

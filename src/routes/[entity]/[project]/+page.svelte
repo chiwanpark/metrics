@@ -4,7 +4,7 @@
 	import StateBadge from "#lib/components/StateBadge.svelte";
 	import Time from "#lib/components/Time.svelte";
 	import { formatDuration, runDuration } from "#lib/format.ts";
-	import { runPath } from "#lib/paths.ts";
+	import { artifactsPath, runPath } from "#lib/paths.ts";
 	import type { PageProps } from "./$types";
 
 	let { data, params }: PageProps = $props();
@@ -30,6 +30,10 @@
 
 <div class="toolbar">
 	<h1>{params.project}</h1>
+	<nav class="views">
+		<span aria-current="page">Runs</span>
+		<a href={artifactsPath(params.entity, params.project)}>Artifacts</a>
+	</nav>
 	<span class="muted">{runs.total.toLocaleString("en-US")} runs</span>
 	{#if selection.length > 0}
 		<button onclick={() => (deletingRuns = true)}>
@@ -69,7 +73,7 @@
 	<p>
 		Delete the project <strong>{params.project}</strong> and its {
 			runs.total.toLocaleString("en-US")
-		} {runs.total === 1 ? "run" : "runs"}?
+		} {runs.total === 1 ? "run" : "runs"} and artifacts?
 	</p>
 	<p>You cannot undo this.</p>
 </ConfirmDialog>

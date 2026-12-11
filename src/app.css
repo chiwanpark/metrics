@@ -134,6 +134,16 @@ button:disabled {
 	white-space: nowrap;
 }
 
+.toolbar .views {
+	display: inline-flex;
+	gap: 8px;
+}
+
+.toolbar .views [aria-current="page"] {
+	color: var(--fg);
+	font-weight: 600;
+}
+
 .table-wrap {
 	flex: 1 1 auto;
 	min-height: 0;
