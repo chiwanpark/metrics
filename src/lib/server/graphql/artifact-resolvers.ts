@@ -181,7 +181,8 @@ const MAX_FILE_PAGE_SIZE = 10_000;
 const DIGEST_ALGORITHM = "MANIFEST_MD5";
 const TTL_INHERIT = -1;
 const TTL_DISABLED = -2;
-const MULTIPART_CONTENT_TYPE = "application/octet-stream";
+const OBJECT_CONTENT_TYPE = "application/octet-stream";
+const MANIFEST_CONTENT_TYPE = "application/json";
 
 const now = (): string => new Date().toISOString();
 
@@ -368,7 +369,7 @@ const manifestNode = (context: Context, artifact: ArtifactRow, key: string) => (
 		digest: null,
 		md5: null,
 		uploadUrl: () => context.storage.uploadUrl(key),
-		uploadHeaders: [],
+		uploadHeaders: [`Content-Type:${MANIFEST_CONTENT_TYPE}`],
 		uploadMultipartUrls: null,
 		artifact
 	}
@@ -458,7 +459,7 @@ const createArtifactFiles = async (context: Context, input: CreateArtifactFilesI
 			if (parts.length > 0) {
 				const uploadId = await context.storage.createMultipartUpload(objectKey);
 				node.uploadUrl = await context.storage.uploadUrl(objectKey);
-				node.uploadHeaders = [`Content-Type:${MULTIPART_CONTENT_TYPE}`];
+				node.uploadHeaders = [`Content-Type:${OBJECT_CONTENT_TYPE}`];
 				node.uploadMultipartUrls = {
 					uploadID: uploadId,
 					uploadUrlParts: await Promise.all(
@@ -474,7 +475,7 @@ const createArtifactFiles = async (context: Context, input: CreateArtifactFilesI
 				};
 			} else {
 				node.uploadUrl = await context.storage.uploadUrl(objectKey);
-				node.uploadHeaders = [`Content-MD5:${spec.md5}`];
+				node.uploadHeaders = [`Content-MD5:${spec.md5}`, `Content-Type:${OBJECT_CONTENT_TYPE}`];
 			}
 		}
 		edges.push(node);
