@@ -80,6 +80,11 @@ export interface ChartData {
 	series: ChartSeries[];
 }
 
+export interface CompareRun extends RunListItem {
+	history: ChartData;
+	events: ChartData;
+}
+
 export interface ApiKeyItem {
 	id: number;
 	createdAt: string;

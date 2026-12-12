@@ -70,6 +70,8 @@ The Charts tab shows a line chart for each numeric metric, grouped in sections b
 
 The X-axis toggle selects Step or Wall time. With Step, the metric charts use `_step` and the system charts use `_runtime`. With Wall time, all charts use `_timestamp`, and the hover position and zoom apply to all charts together. The browser keeps the selection.
 
+To compare runs, select up to 10 runs in the runs table of a project and click Compare. `/<entity>/<project>/compare?run=<run>&run=<run>` shows a chart for each metric and system metric, with a line of a different color for each run, and has the same search, X-axis, and smoothing controls as the Charts tab. Clear the checkbox of a run to hide it in the charts, or click × to remove it from the comparison.
+
 The Logs tab shows the last page of the console output by default and scrolls to the end. Lines from stderr have a red mark, and ANSI colors show as colors. You can search the lines (not case-sensitive), show only stdout or stderr, and hide the timestamps. The browser keeps the timestamp selection.
 
 The Artifacts link on a project page lists the artifacts of the project. `/<entity>/<project>/artifacts/<type>/<name>` lists the versions of an artifact, and `/<entity>/<project>/artifacts/<type>/<name>/<version or alias>` shows a version with its aliases, tags, metadata, the runs that use it, and its files. Click a file to download it.

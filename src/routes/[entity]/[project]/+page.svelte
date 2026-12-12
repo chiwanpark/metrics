@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { MAX_COMPARE_RUNS } from "#lib/charts.ts";
 	import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
 	import Pager from "#lib/components/Pager.svelte";
 	import StateBadge from "#lib/components/StateBadge.svelte";
 	import Time from "#lib/components/Time.svelte";
 	import { formatDuration, runDuration } from "#lib/format.ts";
-	import { artifactsPath, runPath } from "#lib/paths.ts";
+	import { artifactsPath, comparePath, runPath } from "#lib/paths.ts";
 	import { Selection } from "#lib/selection.svelte.ts";
 	import type { PageProps } from "./$types";
 
@@ -16,6 +17,13 @@
 	const selected = $derived(selection.items);
 	let deletingRuns = $state(false);
 	let deletingProject = $state(false);
+	const compareHref = $derived(
+		comparePath(
+			params.entity,
+			params.project,
+			runs.items.map((run) => run.name).filter((name) => selected.includes(name))
+		)
+	);
 </script>
 
 <svelte:head>
@@ -30,6 +38,15 @@
 	</nav>
 	<span class="muted">{runs.total.toLocaleString("en-US")} runs</span>
 	{#if selected.length > 0}
+		{#if selected.length <= MAX_COMPARE_RUNS}
+			<a class="button" href={compareHref} title="Compare the charts of the selected runs">
+				Compare {selected.length === 1 ? "run" : `${selected.length.toLocaleString("en-US")} runs`}
+			</a>
+		{:else}
+			<button disabled title="Select at most {MAX_COMPARE_RUNS} runs to compare">
+				Compare {selected.length.toLocaleString("en-US")} runs
+			</button>
+		{/if}
 		<button onclick={() => (deletingRuns = true)}>
 			Delete {selected.length.toLocaleString("en-US")}
 			{selected.length === 1 ? "run" : "runs"}

@@ -3,6 +3,7 @@ import { pageCount, type PageQuery } from "../paging";
 import type {
 	ChartData,
 	ChartSeries,
+	CompareRun,
 	Entry,
 	LineRow,
 	LogRow,
@@ -14,7 +15,15 @@ import type {
 	RunMeta
 } from "../types";
 import { isJsonObject, parseJsonWithNonFinite } from "./loose-json";
-import { findProject, findRun, type LineStream, LOG_SELECT, type RunRow, runState } from "./runs";
+import {
+	findProject,
+	findRun,
+	type LineStream,
+	LOG_SELECT,
+	RUN_SELECT,
+	type RunRow,
+	runState
+} from "./runs";
 
 interface RunListRow extends Omit<RunListItem, "tags"> {
 	tags: string;
@@ -387,4 +396,51 @@ export const readChartData = async (
 		stride,
 		series: results.toSorted((a, b) => compareKeys(a.key, b.key))
 	};
+};
+
+export const readCompareRuns = async (
+	db: D1Database,
+	projectName: string,
+	names: string[],
+	now: number
+): Promise<CompareRun[] | null> => {
+	const project = await findProject(db, projectName);
+	if (!project) {
+		return null;
+	}
+	if (names.length === 0) {
+		return [];
+	}
+	const { results } = await db
+		.prepare(
+			`${RUN_SELECT} WHERE r.project_id = ? AND r.name IN (${names.map(() => "?").join(", ")})`
+		)
+		.bind(project.id, ...names)
+		.all<RunRow>();
+	const byName = new Map(results.map((run) => [run.name, run]));
+	const runs = names.flatMap((name) => byName.get(name) ?? []);
+	return Promise.all(
+		runs.map(async (run) => {
+			const [history, events] = await Promise.all([
+				readChartData(db, "history", run),
+				readChartData(db, "events", run)
+			]);
+			return {
+				name: run.name,
+				displayName: run.displayName,
+				state: runState(run, now),
+				createdAt: run.createdAt,
+				updatedAt: run.updatedAt,
+				heartbeatAt: run.heartbeatAt,
+				tags: parseTags(run.tags),
+				groupName: run.groupName,
+				jobType: run.jobType,
+				historyLineCount: run.historyLineCount,
+				eventsLineCount: run.eventsLineCount,
+				logLineCount: run.logLineCount,
+				history,
+				events
+			};
+		})
+	);
 };

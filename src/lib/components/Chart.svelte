@@ -1,17 +1,4 @@
 <script module lang="ts">
-	const PALETTE = [
-		"#3b82f6",
-		"#ef4444",
-		"#10b981",
-		"#f59e0b",
-		"#8b5cf6",
-		"#ec4899",
-		"#14b8a6",
-		"#f97316",
-		"#6366f1",
-		"#84cc16"
-	];
-
 	const STEP_INCREMENTS = Array.from({ length: 13 }, (_, power) => 10 ** power).flatMap((
 		scale
 	) => [scale, scale * 2, scale * 5]);
@@ -46,7 +33,14 @@
 	import "uplot/dist/uPlot.min.css";
 	import { onMount, untrack } from "svelte";
 	import type uPlot from "uplot";
-	import { type ChartSpec, formatTick, formatTimeTick, smooth, type XAxis } from "../charts";
+	import {
+		type ChartSpec,
+		formatTick,
+		formatTimeTick,
+		PALETTE,
+		smooth,
+		type XAxis
+	} from "../charts";
 	import { clock } from "../clock.svelte";
 	import { formatDateTime, formatDuration, formatNumber } from "../format";
 
@@ -55,13 +49,15 @@
 		sync,
 		xAxis = "step",
 		smoothing = 0,
-		height = 150
+		height = 150,
+		showLegend = false
 	}: {
 		chart: ChartSpec;
 		sync: string;
 		xAxis?: XAxis;
 		smoothing?: number;
 		height?: number;
+		showLegend?: boolean;
 	} = $props();
 
 	let panel: HTMLElement | undefined = $state();
@@ -78,6 +74,12 @@
 	const band = $derived(
 		chart.lines.length === 1 && chart.lines[0].points.some((point) => point.length > 3)
 	);
+
+	const colors = $derived(
+		chart.lines.map((line, i) => line.color ?? PALETTE[i % PALETTE.length])
+	);
+
+	const multiple = $derived(showLegend || chart.lines.length > 1);
 
 	const aligned = $derived.by(() => {
 		const lines = chart.lines.map((line) =>
@@ -103,15 +105,25 @@
 
 	const lastIndex = (values: (number | null)[]) => values.findLastIndex((value) => value !== null);
 
+	const valueAt = (values: (number | null)[], at: number | null): number | null => {
+		const last = lastIndex(values);
+		if (at === null) {
+			return last >= 0 ? values[last] : null;
+		}
+		if (at > last || at < values.findIndex((value) => value !== null)) {
+			return null;
+		}
+		return values.slice(0, at + 1).findLast((value) => value !== null) ?? null;
+	};
+
 	const legend = $derived(
 		chart.lines.map((line, i) => {
-			const values = aligned.ys[i];
-			const at = hover ?? lastIndex(values);
-			const value = at >= 0 ? values[at] : null;
+			const value = valueAt(aligned.ys[i], hover);
 			return {
 				key: line.key,
 				label: line.label,
-				color: PALETTE[i % PALETTE.length],
+				title: line.title ?? line.key,
+				color: colors[i],
 				value: value === null || value === undefined ? "" : formatNumber(value)
 			};
 		})
@@ -134,6 +146,7 @@
 		const grid = style.borderTopColor;
 		const font = `11px ${style.fontFamily}`;
 		const axisKind = kind;
+		const strokes = colors;
 		const tickValues = (
 			_u: uPlot,
 			splits: number[],
@@ -163,14 +176,14 @@
 				{},
 				...chart.lines.map((line, i) => ({
 					label: line.label,
-					stroke: PALETTE[i % PALETTE.length],
+					stroke: strokes[i],
 					width: 1.5,
 					spanGaps: true,
 					points: { show: false }
 				})),
 				...(band ? [hidden, hidden] : [])
 			],
-			bands: band ? [{ series: [2, 3], fill: `${PALETTE[0]}2a` }] : [],
+			bands: band ? [{ series: [2, 3], fill: `${strokes[0]}2a` }] : [],
 			cursor: {
 				sync: { key: sync, setSeries: false },
 				drag: { x: true, y: false },
@@ -277,15 +290,15 @@
 		{#if hoverX !== null}
 			<span class="x">{formatX(hoverX)}</span>
 		{/if}
-		{#if chart.lines.length === 1}
+		{#if !multiple}
 			<span class="value" style:color={legend[0].color}>{legend[0].value}</span>
 		{/if}
 	</header>
 	<div class="plot" bind:this={target} style:height="{height}px"></div>
-	{#if chart.lines.length > 1}
+	{#if multiple}
 		<ul class="legend">
 			{#each legend as item (item.key)}
-				<li title={item.key}>
+				<li title={item.title}>
 					<span class="swatch" style:background={item.color}></span>
 					{item.label}
 					<span class="value">{item.value}</span>
