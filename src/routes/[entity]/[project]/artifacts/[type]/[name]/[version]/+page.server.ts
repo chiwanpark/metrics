@@ -29,7 +29,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	}
 	const [details, files] = await Promise.all([
 		readArtifactDetails(db, artifact),
-		listArtifactFilePage(db, artifact.id, readPageQuery(url))
+		listArtifactFilePage(db, artifact, readPageQuery(url))
 	]);
 	return { details, files };
 };

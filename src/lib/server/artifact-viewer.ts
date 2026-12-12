@@ -152,25 +152,23 @@ export const readArtifactDetails = async (
 	};
 };
 
-export const listArtifactFilePage = (
+export const listArtifactFilePage = async (
 	db: D1Database,
-	artifactId: number,
+	artifact: Pick<ArtifactRow, "id" | "fileCount">,
 	query: PageQuery
-): Promise<Paged<ArtifactFileItem>> =>
-	paged<ArtifactFileItem>(
-		db,
-		db
-			.prepare("SELECT COUNT(*) AS total FROM artifact_files WHERE artifact_id = ?")
-			.bind(artifactId),
-		(limit, offset) =>
-			db
-				.prepare(
-					`SELECT name, digest, size, ref FROM artifact_files WHERE artifact_id = ?
-					ORDER BY name LIMIT ? OFFSET ?`
-				)
-				.bind(artifactId, limit, offset),
-		query
-	);
+): Promise<Paged<ArtifactFileItem>> => {
+	const total = artifact.fileCount;
+	const pages = pageCount(total, query.size);
+	const page = Math.min(query.page, pages);
+	const { results } = await db
+		.prepare(
+			`SELECT name, digest, size, ref FROM artifact_files WHERE artifact_id = ?
+			ORDER BY name LIMIT ? OFFSET ?`
+		)
+		.bind(artifact.id, query.size, (page - 1) * query.size)
+		.all<ArtifactFileItem>();
+	return { items: results, page, pages, size: query.size, total };
+};
 
 export const listRunArtifactVersions = async (
 	db: D1Database,

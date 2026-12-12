@@ -115,23 +115,44 @@ export const listProjects = async (db: D1Database): Promise<ProjectSummary[]> =>
 	return results;
 };
 
+interface PageWindow {
+	reversed: boolean;
+	limit: number;
+	offset: number;
+}
+
+const pageWindow = (start: number, size: number, total: number): PageWindow => {
+	const fromEnd = total - start - size;
+	return fromEnd < start
+		? {
+			reversed: true,
+			limit: Math.max(Math.min(size, total - start), 0),
+			offset: Math.max(fromEnd, 0)
+		}
+		: { reversed: false, limit: size, offset: start };
+};
+
+const inPageOrder = <T>(window: PageWindow, rows: T[]): T[] =>
+	window.reversed ? rows.toReversed() : rows;
+
 export const listRuns = async (
 	db: D1Database,
 	projectName: string,
 	query: PageQuery,
 	now: number
 ): Promise<Paged<RunListItem> | null> => {
-	const project = await findProject(db, projectName);
+	const project = await db
+		.prepare("SELECT id, run_count AS runCount FROM projects WHERE name = ?")
+		.bind(projectName)
+		.first<{ id: number; runCount: number }>();
 	if (!project) {
 		return null;
 	}
-	const counted = await db
-		.prepare("SELECT COUNT(*) AS total FROM runs WHERE project_id = ?")
-		.bind(project.id)
-		.first<{ total: number }>();
-	const total = counted?.total ?? 0;
+	const total = project.runCount;
 	const pages = pageCount(total, query.size);
 	const page = Math.min(query.page, pages);
+	const window = pageWindow((page - 1) * query.size, query.size, total);
+	const order = window.reversed ? "ASC" : "DESC";
 	const { results } = await db
 		.prepare(
 			`SELECT r.name, r.display_name AS displayName, r.state,
@@ -141,13 +162,13 @@ export const listRuns = async (
 				r.log_line_count AS logLineCount
 			FROM runs r
 			WHERE r.project_id = ?
-			ORDER BY r.created_at DESC, r.id DESC
+			ORDER BY r.created_at ${order}, r.id ${order}
 			LIMIT ? OFFSET ?`
 		)
-		.bind(project.id, query.size, (page - 1) * query.size)
+		.bind(project.id, window.limit, window.offset)
 		.all<RunListRow>();
 	return {
-		items: results.map((row) => ({
+		items: inPageOrder(window, results).map((row) => ({
 			...row,
 			state: runState(row, now),
 			tags: parseTags(row.tags)
@@ -311,13 +332,17 @@ export const readLogPage = async (
 	const pages = pageCount(total, query.size);
 	const page = Math.min(query.page ?? pages, pages);
 	const start = (page - 1) * query.size;
+	const window = filter.sql
+		? pageWindow(start, query.size, total)
+		: { reversed: false, limit: query.size, offset: start };
+	const order = window.reversed ? "DESC" : "ASC";
 	const statement = filter.sql
 		? db
 			.prepare(
 				`${LOG_SELECT} WHERE run_id = ?${filter.sql}
-				ORDER BY line_num, segment_id LIMIT ? OFFSET ?`
+				ORDER BY line_num ${order}, segment_id ${order} LIMIT ? OFFSET ?`
 			)
-			.bind(run.id, ...filter.params, query.size, start)
+			.bind(run.id, ...filter.params, window.limit, window.offset)
 		: db
 			.prepare(
 				`${LOG_SELECT} WHERE run_id = ? AND line_num >= ? AND line_num < ?
@@ -326,7 +351,10 @@ export const readLogPage = async (
 			.bind(run.id, start, start + query.size);
 	const { results } = await statement.all<LogRow>();
 	return {
-		items: results.map((row) => ({ ...row, timestamp: toUtcTimestamp(row.timestamp) })),
+		items: inPageOrder(window, results).map((row) => ({
+			...row,
+			timestamp: toUtcTimestamp(row.timestamp)
+		})),
 		page,
 		pages,
 		size: query.size,
@@ -350,7 +378,9 @@ const roundSql = (value: string) => `CAST(printf('%.6g', ${value}) AS REAL)`;
 
 const sqlString = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
-const CHART_BUCKET = "line_num / CAST(?2 AS INTEGER)";
+const CHART_RANGE = `line_num >= b.column1 * ?2
+	AND line_num < IIF(b.column1 = ?3, 9e18, (b.column1 + 1) * ?2)`;
+
 const CHART_DATA = "CASE WHEN json_valid(data, 6) THEN data ELSE '{}' END";
 const CHART_NUMERIC = `j.type IN ('integer', 'real') AND abs(j.value) < 1e308
 	AND substr(j.key, 1, 1) <> '_'`;
@@ -364,10 +394,11 @@ interface ChartSpec {
 
 const CHART_SPEC: Record<LineStream, ChartSpec> = {
 	history: {
-		lines: (values) => `SELECT ${CHART_BUCKET} AS bucket, step, d ->> '$._timestamp' AS t, ${values}
+		lines: (values) => `SELECT step, d ->> '$._timestamp' AS t, ${values}
 			FROM (
-				SELECT line_num, step, ${CHART_DATA} AS d FROM run_history
-				WHERE run_id = ?1 AND rewind_id IS NULL LIMIT -1
+				SELECT step, ${CHART_DATA} AS d FROM run_history INDEXED BY run_history_line
+				WHERE run_id = ?1 AND ${CHART_RANGE} AND rewind_id IS NULL
+				LIMIT -1
 			) LIMIT -1`,
 		point: (value) => {
 			const x = `MIN(CASE WHEN ${value} IS NOT NULL THEN step END)`;
@@ -381,10 +412,11 @@ const CHART_SPEC: Record<LineStream, ChartSpec> = {
 		keyAggregates: 4
 	},
 	events: {
-		lines: (values) => `SELECT ${CHART_BUCKET} AS bucket, d ->> '$._runtime' AS x,
-				d ->> '$._timestamp' AS t, ${values}
+		lines: (values) => `SELECT d ->> '$._runtime' AS x, d ->> '$._timestamp' AS t, ${values}
 			FROM (
-				SELECT line_num, ${CHART_DATA} AS d FROM run_events WHERE run_id = ?1 LIMIT -1
+				SELECT ${CHART_DATA} AS d FROM run_events INDEXED BY run_events_line
+				WHERE run_id = ?1 AND ${CHART_RANGE}
+				LIMIT -1
 			) LIMIT -1`,
 		point: (value) => `CASE WHEN MIN(x) IS NOT NULL AND AVG(${value}) IS NOT NULL
 				THEN json_array(MIN(x), MIN(t), ${roundSql(`AVG(${value})`)}) END`,
@@ -400,20 +432,27 @@ const chartNumber = (column: string): string => {
 	return `CASE WHEN ${column} GLOB '[-0-9]*' AND abs(${number}) < 1e308 THEN ${number} END`;
 };
 
-const chartSql = (spec: ChartSpec, values: string[]): string => {
+const chartSql = (spec: ChartSpec, values: string[], buckets: number): string => {
 	const columns = values.map((value, i) => `${value} AS c${i}`).join(",\n");
-	const points = values
-		.map((_, i) => `${spec.point(chartNumber(`c${i}`))} AS p${i}`)
-		.join(",\n");
-	const outputs = values.map((_, i) => `group_concat(p${i}, ',') AS s${i}`).join(", ");
+	const points = values.map((_, i) => spec.point(chartNumber(`c${i}`))).join(",\n");
+	const outputs = values
+		.map((_, i) => `group_concat(r ->> '$[${i}]', ',') AS s${i}`)
+		.join(", ");
+	const rows = Array.from({ length: buckets }, (_, i) => `(${i})`).join(",");
 	return `SELECT ${outputs} FROM (
-		SELECT ${points} FROM (${spec.lines(columns)}) GROUP BY bucket ORDER BY bucket
+		SELECT (SELECT json_array(${points}) FROM (${spec.lines(columns)})) AS r
+		FROM (VALUES ${rows}) AS b
+		LIMIT -1
 	)`;
 };
 
-const chunkChartKeys = (spec: ChartSpec, keys: string[]): { keys: string[]; sql: string }[] => {
+const chunkChartKeys = (
+	spec: ChartSpec,
+	keys: string[],
+	buckets: number
+): { keys: string[]; sql: string }[] => {
 	const encoder = new TextEncoder();
-	const sqlBytes = (values: string[]) => encoder.encode(chartSql(spec, values)).length;
+	const sqlBytes = (values: string[]) => encoder.encode(chartSql(spec, values, buckets)).length;
 	const baseBytes = sqlBytes([]);
 	const keyBytes = sqlBytes(["", ""]) - sqlBytes([""]) + CHART_INDEX_SQL_BYTES;
 	const maxKeys = Math.min(
@@ -426,7 +465,7 @@ const chunkChartKeys = (spec: ChartSpec, keys: string[]): { keys: string[]; sql:
 	let size = baseBytes;
 	const flush = () => {
 		if (chunk.length > 0) {
-			chunks.push({ keys: chunk, sql: chartSql(spec, values) });
+			chunks.push({ keys: chunk, sql: chartSql(spec, values, buckets) });
 		}
 		chunk = [];
 		values = [];
@@ -482,10 +521,17 @@ export const readChartData = async (
 ): Promise<ChartData> => {
 	const lines = stream === "history" ? run.historyLineCount : run.eventsLineCount;
 	const stride = Math.max(1, Math.ceil(lines / CHART_POINTS[stream]));
-	const chunks = chunkChartKeys(CHART_SPEC[stream], await readChartKeys(db, stream, run.id));
+	const buckets = Math.max(1, Math.ceil(lines / stride));
+	const chunks = chunkChartKeys(
+		CHART_SPEC[stream],
+		await readChartKeys(db, stream, run.id),
+		buckets
+	);
 	const results = chunks.length === 0
 		? []
-		: await db.batch(chunks.map((chunk) => db.prepare(chunk.sql).bind(run.id, stride)));
+		: await db.batch(
+			chunks.map((chunk) => db.prepare(chunk.sql).bind(run.id, stride, buckets - 1))
+		);
 	const series = chunks.flatMap((chunk, i) => {
 		const row = results[i]?.results[0] as Record<string, string | null> | undefined;
 		return chunk.keys.flatMap((key, column): ChartSeries[] => {

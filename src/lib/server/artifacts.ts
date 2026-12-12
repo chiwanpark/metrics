@@ -426,16 +426,23 @@ export const listArtifactUsers = (
 
 export const countArtifactFiles = async (
 	db: D1Database,
-	artifactId: number,
+	artifact: Pick<ArtifactRow, "id" | "state" | "fileCount">,
 	names: string[] | null
 ): Promise<number> => {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS total FROM artifact_files WHERE artifact_id = ?1
-			AND (?2 IS NULL OR name IN (SELECT value FROM json_each(?2)))`
-		)
-		.bind(artifactId, names === null ? null : JSON.stringify(names))
-		.first<{ total: number }>();
+	if (names === null && artifact.state === "COMMITTED") {
+		return artifact.fileCount;
+	}
+	const statement = names === null
+		? db
+			.prepare("SELECT COUNT(*) AS total FROM artifact_files WHERE artifact_id = ?")
+			.bind(artifact.id)
+		: db
+			.prepare(
+				`SELECT COUNT(*) AS total FROM artifact_files
+				WHERE artifact_id = ? AND name IN (SELECT value FROM json_each(?))`
+			)
+			.bind(artifact.id, JSON.stringify(names));
+	const row = await statement.first<{ total: number }>();
 	return row?.total ?? 0;
 };
 
@@ -444,19 +451,19 @@ export const listArtifactFiles = async (
 	artifactId: number,
 	query: { names: string[] | null; after: string | null; limit: number }
 ): Promise<{ items: ArtifactFileRow[]; hasMore: boolean }> => {
+	const conditions = ["artifact_id = ?"];
+	const params: (number | string)[] = [artifactId];
+	if (query.names !== null) {
+		conditions.push("name IN (SELECT value FROM json_each(?))");
+		params.push(JSON.stringify(query.names));
+	}
+	if (query.after !== null) {
+		conditions.push("name > ?");
+		params.push(query.after);
+	}
 	const { results } = await db
-		.prepare(
-			`${FILE_SELECT} WHERE artifact_id = ?1
-			AND (?2 IS NULL OR name IN (SELECT value FROM json_each(?2)))
-			AND (?3 IS NULL OR name > ?3)
-			ORDER BY name LIMIT ?4`
-		)
-		.bind(
-			artifactId,
-			query.names === null ? null : JSON.stringify(query.names),
-			query.after,
-			query.limit + 1
-		)
+		.prepare(`${FILE_SELECT} WHERE ${conditions.join(" AND ")} ORDER BY name LIMIT ?`)
+		.bind(...params, query.limit + 1)
 		.all<ArtifactFileRow>();
 	return { items: results.slice(0, query.limit), hasMore: results.length > query.limit };
 };
