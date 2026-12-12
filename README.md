@@ -56,6 +56,8 @@ To remove the dummy data, run `pnpm db:seed:local --clean`.
 
 Artifact files are in an R2 bucket (the `ARTIFACTS` binding). Create it once before the first deployment. `pnpm dev` uses a local bucket and does not need it.
 
+To keep artifact files in Azure Blob Storage instead, see [Azure Blob Storage](#azure-blob-storage). The deployment still needs the bucket for the binding, but the server does not use it then.
+
 ```sh
 pnpm wrangler r2 bucket create <bucket name>
 ```
@@ -123,9 +125,9 @@ A `running` run with no request for 5 minutes shows as `crashed`.
 
 `run.log_artifact()`, `run.use_artifact()`, `artifact.download()`, and the artifact methods of `wandb.Api()`, for example `api.artifact("<project>/<name>:<version or alias>")`, `api.artifacts()`, `api.artifact_collections()`, `run.logged_artifacts()`, `artifact.save()`, and `artifact.delete()`, work with the server. A new version that has the same files as the latest version is not saved again, as in W&B. Each version gets the alias `latest` when it is the newest version.
 
-The server keeps each file once in R2 under the MD5 digest of its content, so versions with the same file share it. When you delete a version, the server deletes its files that no other version uses.
+The server keeps each file once in R2 (or in [Azure Blob Storage](#azure-blob-storage)) under the MD5 digest of its content, so versions with the same file share it. When you delete a version, the server deletes its files that no other version uses.
 
-The SDK uploads and downloads files with signed URLs that stay valid for 24 hours. By default, the URLs point to the Worker (`/sdk/objects/...`), which reads and writes R2. A Worker request body can be at most 100 MB on the Free and Pro plans, and the SDK uploads a file in parts only when it is 2 GiB or larger. Thus, without the secrets below, the upload of a file between 100 MB and 2 GiB fails. To upload and download files directly to and from R2, without this limit, create an R2 API token with Object Read & Write permission for the bucket, and set these secrets:
+The SDK uploads and downloads files with signed URLs that stay valid for 24 hours, directly to and from the storage. A deployment needs the R2 secrets below or the [Azure Blob Storage](#azure-blob-storage) secrets. Without them, the server rejects new artifacts with an error (`artifact uploads are disabled ...`), and the SDK can only download the existing artifacts of the R2 bucket, through the Worker (`/sdk/objects/...`). The Worker does not take uploads, because a Worker request body can be at most 100 MB on the Free and Pro plans, and the SDK uploads a file in parts only when it is 2 GiB or larger. To use R2, create an R2 API token with Object Read & Write permission for the bucket, and set these secrets:
 
 ```sh
 pnpm wrangler secret put R2_ACCOUNT_ID
@@ -134,7 +136,41 @@ pnpm wrangler secret put R2_ACCESS_KEY_ID
 pnpm wrangler secret put R2_SECRET_ACCESS_KEY
 ```
 
-`R2_BUCKET_NAME` is the name of the bucket of the `ARTIFACTS` binding. The server then gives the SDK presigned URLs of the R2 S3 API (`<account id>.r2.cloudflarestorage.com`). `pnpm dev` ignores these secrets, because its `ARTIFACTS` binding is a local bucket.
+`R2_BUCKET_NAME` is the name of the bucket of the `ARTIFACTS` binding. The server then gives the SDK presigned URLs of the R2 S3 API (`<account id>.r2.cloudflarestorage.com`). `pnpm dev` ignores these secrets, because its `ARTIFACTS` binding is a local bucket. Instead, it takes uploads through the Worker and needs no secrets.
+
+#### Azure Blob Storage
+
+The server can keep artifact files in a container of an Azure storage account instead of R2. Create a storage account (Standard, StorageV2) and a container, and set these secrets:
+
+```sh
+pnpm wrangler secret put AZURE_STORAGE_ACCOUNT    # the name of the storage account
+pnpm wrangler secret put AZURE_STORAGE_KEY        # an access key of the account
+pnpm wrangler secret put AZURE_STORAGE_CONTAINER  # the name of the container
+```
+
+To get an access key, run `az storage account keys list --account-name <account> --query "[0].value" -o tsv`. The optional secret `AZURE_STORAGE_ENDPOINT` is the URL of the Blob service; the default is `https://<account>.blob.core.windows.net`.
+
+When these three secrets are set, the server keeps all artifact files and manifests in the container, under the same keys as in R2 (`artifacts/objects/<md5>` and `artifacts/manifests/...`), and ignores the R2 secrets. The SDK uploads and downloads files directly to and from Azure with SAS URLs that stay valid for 24 hours, so the 100 MB limit of the Worker does not apply. The viewer and the `/artifacts/...` downloads of the SDK read the files through the Worker. To delete files, the server sends Blob Batch requests of up to 256 deletions.
+
+- The SDK uploads a file to Azure in blocks of 1 MiB, and a blob can have at most 50,000 blocks. Thus a file can be at most 50,000 MiB (about 48.8 GiB). The server rejects larger files when the SDK asks for upload URLs.
+- The server does not copy files between R2 and Azure. If you switch the storage of a server that has artifacts, copy the `artifacts/` keys of the bucket to the container first, for example with [rclone](https://rclone.org). Otherwise the downloads of the old files fail, and a new version that has a file of an old version does not upload it again, because the server finds the file in the database.
+- `pnpm dev` ignores these secrets unless `AZURE_STORAGE_ENDPOINT` is set, so that a local database does not delete the files of a deployment.
+
+To test with [Azurite](https://github.com/Azure/Azurite), the local Azure Storage emulator, start it and create a container:
+
+```sh
+npx azurite-blob --location .wrangler/azurite --skipApiVersionCheck
+az storage container create -n artifacts --connection-string "UseDevelopmentStorage=true"
+```
+
+`--skipApiVersionCheck` is needed because the SDK uploads with a newer API version than Azurite knows. Then put these lines in `.env` and run `pnpm dev`. The key is the fixed key of the Azurite account.
+
+```sh
+AZURE_STORAGE_ACCOUNT=devstoreaccount1
+AZURE_STORAGE_KEY=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
+AZURE_STORAGE_CONTAINER=artifacts
+AZURE_STORAGE_ENDPOINT=http://127.0.0.1:10000/devstoreaccount1
+```
 
 The server does not support these W&B features:
 
@@ -196,6 +232,8 @@ The Deploy workflow uses the GitHub environment `production`. Add these secrets 
 - `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`: the Cloudflare Access settings (see [Cloudflare Access](#cloudflare-access)). The workflow gives them to `wrangler deploy` with `--var`.
 
 If one of the last four secrets is missing, the Deploy workflow stops before it changes the database or the Worker.
+
+The Deploy workflow does not set the secrets of the artifact storage. Set the R2 or the Azure Blob Storage secrets of the Worker once with `pnpm wrangler secret put` (see [Artifacts](#artifacts)). Without them, the server rejects new artifacts.
 
 The Release workflow opens pull requests with `GITHUB_TOKEN`. In the repository settings, under Actions › General › Workflow permissions, select "Allow GitHub Actions to create and approve pull requests".
 

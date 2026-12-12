@@ -15,6 +15,10 @@ declare global {
 			R2_BUCKET_NAME?: string;
 			R2_ACCESS_KEY_ID?: string;
 			R2_SECRET_ACCESS_KEY?: string;
+			AZURE_STORAGE_ACCOUNT?: string;
+			AZURE_STORAGE_KEY?: string;
+			AZURE_STORAGE_CONTAINER?: string;
+			AZURE_STORAGE_ENDPOINT?: string;
 		}
 	}
 }
