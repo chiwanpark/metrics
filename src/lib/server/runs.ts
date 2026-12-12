@@ -29,6 +29,8 @@ export interface RunRow {
 	historyLineCount: number;
 	eventsLineCount: number;
 	logLineCount: number;
+	historyKeys: string | null;
+	eventsKeys: string | null;
 	createdAt: string;
 	updatedAt: string;
 	heartbeatAt: string | null;
@@ -116,6 +118,7 @@ export const RUN_SELECT = `SELECT
 	r.host, r.program, r.repo, r.commit_hash AS "commit", r.sweep_name AS sweepName,
 	r.exit_code AS exitCode, r.history_line_count AS historyLineCount,
 	r.events_line_count AS eventsLineCount, r.log_line_count AS logLineCount,
+	r.history_keys AS historyKeys, r.events_keys AS eventsKeys,
 	r.created_at AS createdAt, r.updated_at AS updatedAt, r.heartbeat_at AS heartbeatAt
 FROM runs r JOIN projects p ON p.id = r.project_id`;
 
@@ -147,6 +150,23 @@ const LINE_TABLES: [table: string, count: RunSizeCount][] = [
 	["run_events", "eventsLineCount"],
 	["run_logs", "logLineCount"]
 ];
+
+export const LINE_TABLE: Record<LineStream, string> = {
+	history: "run_history",
+	events: "run_events"
+};
+
+export const KEYS_COLUMN: Record<LineStream, string> = {
+	history: "history_keys",
+	events: "events_keys"
+};
+
+const KEYS_MERGE_SQL = (stream: LineStream) => `UPDATE runs SET ${KEYS_COLUMN[stream]} = (
+		SELECT json_group_array(key) FROM (
+			SELECT value AS key FROM json_each(runs.${KEYS_COLUMN[stream]})
+			UNION SELECT value FROM json_each(?2)
+		)
+	) WHERE id = ?1 AND ${KEYS_COLUMN[stream]} IS NOT NULL`;
 
 const LINE_INSERT_SQL: Record<LineStream, string> = {
 	history: `INSERT INTO run_history (run_id, segment_id, line_num, step, data)
@@ -284,11 +304,11 @@ export const upsertRun = async (
 			`INSERT INTO runs (
 				display_name, description, notes, config, summary_metrics, tags, group_name, job_type,
 				host, program, repo, commit_hash, sweep_name, state, updated_at,
-				project_id, name, created_at
+				project_id, name, created_at, history_keys, events_keys
 			) VALUES (
 				?1, ?2, ?3, ?4, ?5, COALESCE(?6, '[]'), ?7, ?8,
 				?9, ?10, ?11, ?12, ?13, COALESCE(?14, 'running'), ?15,
-				?16, ?17, ?15
+				?16, ?17, ?15, '[]', '[]'
 			)
 			ON CONFLICT (project_id, name) DO UPDATE SET ${RUN_FIELDS_SET}
 			RETURNING id`
@@ -301,16 +321,33 @@ export const upsertRun = async (
 	return { run: await requireRun(db, row.id), inserted: true };
 };
 
-const readStep = (line: string): number | null => {
+const parseLine = (line: string): Record<string, unknown> | null => {
 	try {
 		const row = parseLooseJson(line);
-		if (isJsonObject(row) && Number.isSafeInteger(row._step)) {
-			return row._step as number;
-		}
+		return isJsonObject(row) ? row : null;
 	} catch {
 		return null;
 	}
-	return null;
+};
+
+const addChartKeys = (row: Record<string, unknown>, keys: Set<string>): void => {
+	for (const [key, value] of Object.entries(row)) {
+		if (typeof value === "number" && !key.startsWith("_")) {
+			keys.add(key);
+		}
+	}
+};
+
+const parseKeys = (keys: string | null): Set<string> | null => {
+	if (keys === null) {
+		return null;
+	}
+	try {
+		const parsed: unknown = JSON.parse(keys);
+		return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+	} catch {
+		return new Set();
+	}
 };
 
 const bulkInsertStatements = (
@@ -350,20 +387,36 @@ const bulkInsertStatements = (
 const lineInsertStatements = (
 	db: D1Database,
 	stream: LineStream,
-	run: { id: number; segmentId: string },
+	run: { id: number; segmentId: string; keys: string | null },
 	chunk: LineChunk
-): D1PreparedStatement[] =>
-	bulkInsertStatements(
+): D1PreparedStatement[] => {
+	const keys = new Set<string>();
+	const statements = bulkInsertStatements(
 		db,
 		LINE_INSERT_SQL[stream],
 		stream,
 		run,
 		chunk.content.map((line, index) => {
 			const lineNum = chunk.offset + index;
-			const step = stream === "history" ? readStep(line) : null;
+			const row = parseLine(line);
+			if (row) {
+				addChartKeys(row, keys);
+			}
+			const step = stream === "history" && row && Number.isSafeInteger(row._step)
+				? (row._step as number)
+				: null;
 			return { lineNum, item: JSON.stringify([lineNum, step, line]) };
 		})
 	);
+	const known = parseKeys(run.keys);
+	const added = known ? [...keys].filter((key) => !known.has(key)) : [...keys];
+	if (added.length > 0) {
+		statements.push(
+			db.prepare(KEYS_MERGE_SQL(stream)).bind(run.id, JSON.stringify(added))
+		);
+	}
+	return statements;
+};
 
 const logInsertStatements = (
 	db: D1Database,
@@ -386,17 +439,22 @@ const logInsertStatements = (
 
 export const recordFileStream = async (
 	db: D1Database,
-	runId: number,
+	run: Pick<RunRow, "id" | "historyKeys" | "eventsKeys">,
 	data: FileStreamData,
 	now: string
 ): Promise<void> => {
 	const statements: D1PreparedStatement[] = [];
+	const runId = run.id;
 	const target = { id: runId, segmentId: data.segmentId };
 	if (data.history) {
-		statements.push(...lineInsertStatements(db, "history", target, data.history));
+		statements.push(
+			...lineInsertStatements(db, "history", { ...target, keys: run.historyKeys }, data.history)
+		);
 	}
 	if (data.events) {
-		statements.push(...lineInsertStatements(db, "events", target, data.events));
+		statements.push(
+			...lineInsertStatements(db, "events", { ...target, keys: run.eventsKeys }, data.events)
+		);
 	}
 	if (data.logs) {
 		statements.push(...logInsertStatements(db, target, data.logs));

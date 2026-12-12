@@ -18,6 +18,8 @@ import { isJsonObject, parseJsonWithNonFinite } from "./loose-json";
 import {
 	findProject,
 	findRun,
+	KEYS_COLUMN,
+	LINE_TABLE,
 	type LineStream,
 	LOG_SELECT,
 	RUN_SELECT,
@@ -334,51 +336,143 @@ export const readLogPage = async (
 
 const CHART_POINTS: Record<LineStream, number> = { history: 500, events: 250 };
 
+const MAX_CHART_AGGREGATES = 100;
+
+const MAX_CHART_COLUMNS = 100;
+
+const CHART_LINE_COLUMNS = 3;
+
+const MAX_CHART_SQL_BYTES = 90_000;
+
+const CHART_INDEX_SQL_BYTES = 32;
+
 const roundSql = (value: string) => `CAST(printf('%.6g', ${value}) AS REAL)`;
+
+const sqlString = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
 const CHART_BUCKET = "line_num / CAST(?2 AS INTEGER)";
 const CHART_DATA = "CASE WHEN json_valid(data, 6) THEN data ELSE '{}' END";
 const CHART_NUMERIC = `j.type IN ('integer', 'real') AND abs(j.value) < 1e308
 	AND substr(j.key, 1, 1) <> '_'`;
-const CHART_TIME = `MIN(json_extract(${CHART_DATA}, '$._timestamp'))`;
 
-const CHART_SQL: Record<LineStream, string> = {
-	history: `WITH xs AS (
-			SELECT ${CHART_BUCKET} AS bucket, ${CHART_TIME} AS time
-			FROM run_history WHERE run_id = ?1 AND rewind_id IS NULL
-			GROUP BY bucket
-		),
-		buckets AS (
-			SELECT j.key AS key, ${CHART_BUCKET} AS bucket, MIN(h.step) AS x,
-				AVG(j.value) AS mean, MIN(j.value) AS lo, MAX(j.value) AS hi
-			FROM run_history h, json_each(${CHART_DATA}) j
-			WHERE h.run_id = ?1 AND h.rewind_id IS NULL AND ${CHART_NUMERIC}
-			GROUP BY j.key, bucket
-		)
-		SELECT b.key AS key, json_group_array(
-			CASE WHEN b.lo < b.hi
-			THEN json_array(b.x, xs.time, ${roundSql("b.mean")},
-				${roundSql("b.lo")}, ${roundSql("b.hi")})
-			ELSE json_array(b.x, xs.time, ${roundSql("b.mean")}) END
-		) AS points
-		FROM buckets b LEFT JOIN xs ON xs.bucket = b.bucket
-		WHERE b.x IS NOT NULL GROUP BY b.key`,
-	events: `WITH xs AS (
-			SELECT ${CHART_BUCKET} AS bucket, MIN(json_extract(${CHART_DATA}, '$._runtime')) AS x,
-				${CHART_TIME} AS time
-			FROM run_events WHERE run_id = ?1
-			GROUP BY bucket
-		),
-		buckets AS (
-			SELECT j.key AS key, ${CHART_BUCKET} AS bucket, AVG(j.value) AS mean
-			FROM run_events e, json_each(${CHART_DATA}) j
-			WHERE e.run_id = ?1 AND ${CHART_NUMERIC}
-			GROUP BY j.key, bucket
-		)
-		SELECT b.key AS key,
-			json_group_array(json_array(xs.x, xs.time, ${roundSql("b.mean")})) AS points
-		FROM buckets b JOIN xs ON xs.bucket = b.bucket
-		WHERE xs.x IS NOT NULL GROUP BY b.key`
+interface ChartSpec {
+	lines: (values: string) => string;
+	point: (value: string) => string;
+	fixedAggregates: number;
+	keyAggregates: number;
+}
+
+const CHART_SPEC: Record<LineStream, ChartSpec> = {
+	history: {
+		lines: (values) => `SELECT ${CHART_BUCKET} AS bucket, step, d ->> '$._timestamp' AS t, ${values}
+			FROM (
+				SELECT line_num, step, ${CHART_DATA} AS d FROM run_history
+				WHERE run_id = ?1 AND rewind_id IS NULL LIMIT -1
+			) LIMIT -1`,
+		point: (value) => {
+			const x = `MIN(CASE WHEN ${value} IS NOT NULL THEN step END)`;
+			return `CASE WHEN ${x} IS NULL THEN NULL
+				WHEN MIN(${value}) < MAX(${value})
+				THEN json_array(${x}, MIN(t), ${roundSql(`AVG(${value})`)},
+					${roundSql(`MIN(${value})`)}, ${roundSql(`MAX(${value})`)})
+				ELSE json_array(${x}, MIN(t), ${roundSql(`AVG(${value})`)}) END`;
+		},
+		fixedAggregates: 1,
+		keyAggregates: 4
+	},
+	events: {
+		lines: (values) => `SELECT ${CHART_BUCKET} AS bucket, d ->> '$._runtime' AS x,
+				d ->> '$._timestamp' AS t, ${values}
+			FROM (
+				SELECT line_num, ${CHART_DATA} AS d FROM run_events WHERE run_id = ?1 LIMIT -1
+			) LIMIT -1`,
+		point: (value) => `CASE WHEN MIN(x) IS NOT NULL AND AVG(${value}) IS NOT NULL
+				THEN json_array(MIN(x), MIN(t), ${roundSql(`AVG(${value})`)}) END`,
+		fixedAggregates: 2,
+		keyAggregates: 1
+	}
+};
+
+const chartValue = (key: string): string => `d -> ${sqlString(`$.${JSON.stringify(key)}`)}`;
+
+const chartNumber = (column: string): string => {
+	const number = `CAST(${column} AS NUMERIC)`;
+	return `CASE WHEN ${column} GLOB '[-0-9]*' AND abs(${number}) < 1e308 THEN ${number} END`;
+};
+
+const chartSql = (spec: ChartSpec, values: string[]): string => {
+	const columns = values.map((value, i) => `${value} AS c${i}`).join(",\n");
+	const points = values
+		.map((_, i) => `${spec.point(chartNumber(`c${i}`))} AS p${i}`)
+		.join(",\n");
+	const outputs = values.map((_, i) => `group_concat(p${i}, ',') AS s${i}`).join(", ");
+	return `SELECT ${outputs} FROM (
+		SELECT ${points} FROM (${spec.lines(columns)}) GROUP BY bucket ORDER BY bucket
+	)`;
+};
+
+const chunkChartKeys = (spec: ChartSpec, keys: string[]): { keys: string[]; sql: string }[] => {
+	const encoder = new TextEncoder();
+	const sqlBytes = (values: string[]) => encoder.encode(chartSql(spec, values)).length;
+	const baseBytes = sqlBytes([]);
+	const keyBytes = sqlBytes(["", ""]) - sqlBytes([""]) + CHART_INDEX_SQL_BYTES;
+	const maxKeys = Math.min(
+		Math.floor((MAX_CHART_AGGREGATES - spec.fixedAggregates) / spec.keyAggregates),
+		MAX_CHART_COLUMNS - CHART_LINE_COLUMNS
+	);
+	const chunks: { keys: string[]; sql: string }[] = [];
+	let chunk: string[] = [];
+	let values: string[] = [];
+	let size = baseBytes;
+	const flush = () => {
+		if (chunk.length > 0) {
+			chunks.push({ keys: chunk, sql: chartSql(spec, values) });
+		}
+		chunk = [];
+		values = [];
+		size = baseBytes;
+	};
+	for (const key of keys) {
+		const value = chartValue(key);
+		const valueSize = encoder.encode(value).length + keyBytes;
+		if (baseBytes + valueSize > MAX_CHART_SQL_BYTES) {
+			console.warn(`skipping a chart key of ${valueSize} bytes`);
+			continue;
+		}
+		if (chunk.length >= maxKeys || size + valueSize > MAX_CHART_SQL_BYTES) {
+			flush();
+		}
+		chunk.push(key);
+		values.push(value);
+		size += valueSize;
+	}
+	flush();
+	return chunks;
+};
+
+const readChartKeys = async (
+	db: D1Database,
+	stream: LineStream,
+	runId: number
+): Promise<string[]> => {
+	const column = KEYS_COLUMN[stream];
+	const select = db.prepare(`SELECT ${column} AS keys FROM runs WHERE id = ?`).bind(runId);
+	let row = await select.first<{ keys: string | null }>();
+	if (row && row.keys === null) {
+		const backfill = db
+			.prepare(
+				`UPDATE runs SET ${column} = (
+					SELECT json_group_array(DISTINCT j.key)
+					FROM ${LINE_TABLE[stream]} l, json_each(${CHART_DATA}) j
+					WHERE l.run_id = ?1 AND ${CHART_NUMERIC}
+				) WHERE id = ?1 AND ${column} IS NULL`
+			)
+			.bind(runId);
+		const [, selected] = await db.batch<{ keys: string | null }>([backfill, select]);
+		row = selected?.results[0] ?? null;
+	}
+	const parsed: unknown = JSON.parse(row?.keys ?? "[]");
+	return Array.isArray(parsed) ? parsed.map(String) : [];
 };
 
 export const readChartData = async (
@@ -388,13 +482,20 @@ export const readChartData = async (
 ): Promise<ChartData> => {
 	const lines = stream === "history" ? run.historyLineCount : run.eventsLineCount;
 	const stride = Math.max(1, Math.ceil(lines / CHART_POINTS[stream]));
-	const { results } = await db
-		.prepare(CHART_SQL[stream])
-		.bind(run.id, stride)
-		.all<ChartSeries>();
+	const chunks = chunkChartKeys(CHART_SPEC[stream], await readChartKeys(db, stream, run.id));
+	const results = chunks.length === 0
+		? []
+		: await db.batch(chunks.map((chunk) => db.prepare(chunk.sql).bind(run.id, stride)));
+	const series = chunks.flatMap((chunk, i) => {
+		const row = results[i]?.results[0] as Record<string, string | null> | undefined;
+		return chunk.keys.flatMap((key, column): ChartSeries[] => {
+			const points = row?.[`s${column}`];
+			return points ? [{ key, points: `[${points}]` }] : [];
+		});
+	});
 	return {
 		stride,
-		series: results.toSorted((a, b) => compareKeys(a.key, b.key))
+		series: series.toSorted((a, b) => compareKeys(a.key, b.key))
 	};
 };
 
