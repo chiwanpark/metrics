@@ -183,6 +183,7 @@ const TTL_INHERIT = -1;
 const TTL_DISABLED = -2;
 const OBJECT_CONTENT_TYPE = "application/octet-stream";
 const MANIFEST_CONTENT_TYPE = "application/json";
+const SDK_PART_BYTES = 100 * 1024 * 1024;
 
 const now = (): string => new Date().toISOString();
 
@@ -369,7 +370,7 @@ const manifestNode = (context: Context, artifact: ArtifactRow, key: string) => (
 		digest: null,
 		md5: null,
 		uploadUrl: () => context.storage.uploadUrl(key),
-		uploadHeaders: [`Content-Type:${MANIFEST_CONTENT_TYPE}`],
+		uploadHeaders: [`Content-Type:${MANIFEST_CONTENT_TYPE}`, ...context.storage.uploadHeaders],
 		uploadMultipartUrls: null,
 		artifact
 	}
@@ -398,12 +399,24 @@ const findTypedCollection = async (
 	return collection && collection.typeId === type.id ? asCollection(collection) : null;
 };
 
+const checkUploadSize = (context: Context, spec: FileSpecInput): void => {
+	const parts = spec.uploadPartsInput?.length ?? 0;
+	const limit = context.storage.maxUploadBytes;
+	if (parts > 0 && limit !== null && (parts - 1) * SDK_PART_BYTES >= limit) {
+		throw new UserError(
+			`${spec.name} is too large; the artifact storage accepts files up to ${limit / 2 ** 20} MiB`
+		);
+	}
+};
+
 const createArtifactFiles = async (context: Context, input: CreateArtifactFilesInput) => {
+	context.storage.checkUploads();
 	const specs = input.artifactFiles.map((spec) => {
 		const objectKey = objectKeyForDigest(spec.md5);
 		if (!objectKey) {
 			throw new UserError(`the MD5 of ${spec.name} must be a base64 MD5 digest`);
 		}
+		checkUploadSize(context, spec);
 		return { spec, objectKey };
 	});
 	const artifacts = new Map<string, ArtifactRow>();
@@ -456,7 +469,7 @@ const createArtifactFiles = async (context: Context, input: CreateArtifactFilesI
 		};
 		if (!stored.has(objectKey)) {
 			const parts = spec.uploadPartsInput ?? [];
-			if (parts.length > 0) {
+			if (parts.length > 0 && context.storage.multipart) {
 				const uploadId = await context.storage.createMultipartUpload(objectKey);
 				node.uploadUrl = await context.storage.uploadUrl(objectKey);
 				node.uploadHeaders = [`Content-Type:${OBJECT_CONTENT_TYPE}`];
@@ -475,7 +488,11 @@ const createArtifactFiles = async (context: Context, input: CreateArtifactFilesI
 				};
 			} else {
 				node.uploadUrl = await context.storage.uploadUrl(objectKey);
-				node.uploadHeaders = [`Content-MD5:${spec.md5}`, `Content-Type:${OBJECT_CONTENT_TYPE}`];
+				node.uploadHeaders = [
+					`Content-MD5:${spec.md5}`,
+					`Content-Type:${OBJECT_CONTENT_TYPE}`,
+					...context.storage.uploadHeaders
+				];
 			}
 		}
 		edges.push(node);
@@ -510,6 +527,7 @@ const mutation: ResolverMap = {
 	) => {
 		const { input } = args;
 		checkEntity(input.entityName, context);
+		context.storage.checkUploads();
 		if (input.distributedID) {
 			throw new UserError("distributed artifacts are not supported");
 		}
@@ -590,6 +608,9 @@ const mutation: ResolverMap = {
 		await requireArtifact(context, input.artifactID);
 		if (!isObjectKey(input.storagePath)) {
 			throw new UserError(`storage path ${input.storagePath} is not valid`);
+		}
+		if (!context.storage.multipart) {
+			throw new UserError("the artifact storage does not support multipart uploads");
 		}
 		await context.storage.completeMultipartUpload(
 			input.storagePath,

@@ -1,9 +1,28 @@
 import { dev } from "$app/env";
 import { env } from "cloudflare:workers";
+import {
+	AZURE_MAX_UPLOAD_BYTES,
+	AZURE_UPLOAD_HEADERS,
+	AzureBlobStore,
+	readAzureConfig
+} from "./azure-blob";
+import { UserError } from "./errors";
+import {
+	encodeKeyPath,
+	encoder,
+	encodeRfc3986,
+	hmac,
+	hmacKey,
+	type ObjectStore,
+	type ObjectTarget,
+	setObjectHeaders,
+	SIGNED_URL_TTL_SECONDS,
+	type SignedMethod,
+	toHex,
+	type UrlSigner
+} from "./storage-common";
 
-export const SIGNED_URL_TTL_SECONDS = 24 * 60 * 60;
-export const OBJECT_ROUTE = "/sdk/objects/";
-
+const OBJECT_ROUTE = "/sdk/objects/";
 const OBJECT_PREFIX = "artifacts/objects/";
 const MANIFEST_PREFIX = "artifacts/manifests/";
 const URL_KEY_NAME = "object_url_key";
@@ -11,20 +30,8 @@ const R2_REGION = "auto";
 const R2_SERVICE = "s3";
 const DELETE_BATCH = 1000;
 
-const encoder = new TextEncoder();
-
-export type SignedMethod = "GET" | "PUT";
-
-export interface ObjectTarget {
-	method: SignedMethod;
-	key: string;
-	uploadId?: string;
-	partNumber?: number;
-}
-
-interface UrlSigner {
-	sign(target: ObjectTarget): Promise<string>;
-}
+const UPLOADS_DISABLED_MESSAGE =
+	"artifact uploads are disabled because the server has no artifact storage; set the R2 or Azure Blob Storage secrets of the server";
 
 interface S3Config {
 	accountId: string;
@@ -33,32 +40,13 @@ interface S3Config {
 	bucket: string;
 }
 
-const toHex = (bytes: ArrayBuffer | Uint8Array): string =>
-	Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
-
 const sha256Hex = async (text: string): Promise<string> =>
 	toHex(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
-
-const hmacKey = (secret: ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<CryptoKey> =>
-	crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-
-const hmac = async (key: CryptoKey, text: string): Promise<ArrayBuffer> =>
-	crypto.subtle.sign("HMAC", key, encoder.encode(text));
-
-const encodeRfc3986 = (value: string): string =>
-	encodeURIComponent(value).replace(
-		/[!'()*]/g,
-		(ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
-	);
-
-const encodeKeyPath = (key: string): string => key.split("/").map(encodeRfc3986).join("/");
 
 export const isObjectKey = (key: string): boolean =>
 	key.startsWith(OBJECT_PREFIX) && /^[0-9a-f]{32}$/.test(key.slice(OBJECT_PREFIX.length));
 
 export const isManifestKey = (key: string): boolean => key.startsWith(MANIFEST_PREFIX);
-
-export const getArtifactsBucket = (): R2Bucket => env.ARTIFACTS;
 
 export const md5HexFromBase64 = (digest: string): string | null => {
 	let bytes: string;
@@ -251,48 +239,18 @@ const readS3Config = (): S3Config | null => {
 	return { accountId, accessKeyId, secretAccessKey, bucket };
 };
 
-export class ArtifactStorage {
-	readonly bucket: R2Bucket;
-	private readonly signer: UrlSigner;
-	private readonly workerSigner: UrlSigner;
-
-	constructor(db: D1Database, origin: string) {
-		this.bucket = getArtifactsBucket();
-		const s3 = readS3Config();
-		this.workerSigner = new WorkerSigner(origin, db);
-		this.signer = s3 ? new S3Signer(s3) : this.workerSigner;
+const rangeHeader = (range: R2Range, size: number): string => {
+	if ("suffix" in range && range.suffix !== undefined) {
+		const length = Math.min(range.suffix, size);
+		return `bytes ${size - length}-${size - 1}/${size}`;
 	}
+	const offset = "offset" in range && range.offset !== undefined ? range.offset : 0;
+	const length = "length" in range && range.length !== undefined ? range.length : size - offset;
+	return `bytes ${offset}-${offset + length - 1}/${size}`;
+};
 
-	uploadUrl(key: string): Promise<string> {
-		return this.signer.sign({ method: "PUT", key });
-	}
-
-	downloadUrl(key: string): Promise<string> {
-		return this.signer.sign({ method: "GET", key });
-	}
-
-	workerDownloadUrl(key: string): Promise<string> {
-		return this.workerSigner.sign({ method: "GET", key });
-	}
-
-	partUploadUrl(key: string, uploadId: string, partNumber: number): Promise<string> {
-		return this.signer.sign({ method: "PUT", key, uploadId, partNumber });
-	}
-
-	async createMultipartUpload(key: string): Promise<string> {
-		const upload = await this.bucket.createMultipartUpload(key, {
-			httpMetadata: { contentType: "application/octet-stream" }
-		});
-		return upload.uploadId;
-	}
-
-	async completeMultipartUpload(
-		key: string,
-		uploadId: string,
-		parts: { partNumber: number; etag: string }[]
-	): Promise<void> {
-		await this.bucket.resumeMultipartUpload(key, uploadId).complete(parts);
-	}
+class R2Store implements ObjectStore {
+	constructor(readonly bucket: R2Bucket) {}
 
 	async readText(key: string): Promise<string | null> {
 		const object = await this.bucket.get(key);
@@ -304,55 +262,138 @@ export class ArtifactStorage {
 			await this.bucket.delete(keys.slice(start, start + DELETE_BATCH));
 		}
 	}
+
+	async serve(key: string, request: Request, filename: string | null): Promise<Response> {
+		const hasRange = request.headers.has("Range");
+		let object: R2Object | R2ObjectBody | null;
+		try {
+			object = request.method === "HEAD"
+				? await this.bucket.head(key)
+				: await this.bucket.get(key, hasRange ? { range: request.headers } : {});
+		} catch {
+			return new Response("Range Not Satisfiable", { status: 416 });
+		}
+		if (!object) {
+			return new Response("Not Found", { status: 404 });
+		}
+		const headers = new Headers();
+		object.writeHttpMetadata(headers);
+		headers.set("ETag", object.httpEtag);
+		setObjectHeaders(headers, filename);
+		const body = "body" in object ? (object as R2ObjectBody).body : null;
+		if (!body) {
+			headers.set("Content-Length", String(object.size));
+			return new Response(null, { headers });
+		}
+		if (hasRange && object.range) {
+			headers.set("Content-Range", rangeHeader(object.range, object.size));
+			return new Response(body, { status: 206, headers });
+		}
+		return new Response(body, { headers });
+	}
 }
 
-const rangeHeader = (range: R2Range, size: number): string => {
-	if ("suffix" in range && range.suffix !== undefined) {
-		const length = Math.min(range.suffix, size);
-		return `bytes ${size - length}-${size - 1}/${size}`;
-	}
-	const offset = "offset" in range && range.offset !== undefined ? range.offset : 0;
-	const length = "length" in range && range.length !== undefined ? range.length : size - offset;
-	return `bytes ${offset}-${offset + length - 1}/${size}`;
+export const getWorkerUploadBucket = (): R2Bucket | null =>
+	dev && !readAzureConfig() ? env.ARTIFACTS : null;
+
+export const getObjectStore = (): ObjectStore => {
+	const azure = readAzureConfig();
+	return azure ? new AzureBlobStore(azure) : new R2Store(env.ARTIFACTS);
 };
 
-const contentDisposition = (filename: string): string =>
-	`attachment; filename*=UTF-8''${encodeRfc3986(filename)}`;
-
-export const serveObject = async (
-	bucket: R2Bucket,
+export const serveArtifactObject = (
 	key: string,
 	request: Request,
 	filename: string | null = null
-): Promise<Response> => {
-	const hasRange = request.headers.has("Range");
-	let object: R2Object | R2ObjectBody | null;
-	try {
-		object = request.method === "HEAD"
-			? await bucket.head(key)
-			: await bucket.get(key, hasRange ? { range: request.headers } : {});
-	} catch {
-		return new Response("Range Not Satisfiable", { status: 416 });
+): Promise<Response> => getObjectStore().serve(key, request, filename);
+
+export class ArtifactStorage {
+	readonly uploadHeaders: string[];
+	readonly maxUploadBytes: number | null;
+	readonly uploads: boolean;
+	private readonly store: ObjectStore;
+	private readonly bucket: R2Bucket | null;
+	private readonly signer: UrlSigner;
+	private readonly workerSigner: UrlSigner;
+
+	constructor(db: D1Database, origin: string) {
+		this.workerSigner = new WorkerSigner(origin, db);
+		const azure = readAzureConfig();
+		if (azure) {
+			const store = new AzureBlobStore(azure);
+			this.store = store;
+			this.signer = store;
+			this.bucket = null;
+			this.uploadHeaders = AZURE_UPLOAD_HEADERS;
+			this.maxUploadBytes = AZURE_MAX_UPLOAD_BYTES;
+			this.uploads = true;
+		} else {
+			const s3 = readS3Config();
+			this.bucket = env.ARTIFACTS;
+			this.store = new R2Store(this.bucket);
+			this.signer = s3 ? new S3Signer(s3) : this.workerSigner;
+			this.uploadHeaders = [];
+			this.maxUploadBytes = null;
+			this.uploads = s3 !== null || dev;
+		}
 	}
-	if (!object) {
-		return new Response("Not Found", { status: 404 });
+
+	checkUploads(): void {
+		if (!this.uploads) {
+			throw new UserError(UPLOADS_DISABLED_MESSAGE);
+		}
 	}
-	const headers = new Headers();
-	object.writeHttpMetadata(headers);
-	headers.set("ETag", object.httpEtag);
-	headers.set("Accept-Ranges", "bytes");
-	headers.set("Cache-Control", "private, max-age=0");
-	if (filename !== null) {
-		headers.set("Content-Disposition", contentDisposition(filename));
+
+	get multipart(): boolean {
+		return this.bucket !== null && this.uploads;
 	}
-	const body = "body" in object ? (object as R2ObjectBody).body : null;
-	if (!body) {
-		headers.set("Content-Length", String(object.size));
-		return new Response(null, { headers });
+
+	private multipartBucket(): R2Bucket {
+		this.checkUploads();
+		if (!this.bucket) {
+			throw new Error("multipart uploads need the R2 storage");
+		}
+		return this.bucket;
 	}
-	if (hasRange && object.range) {
-		headers.set("Content-Range", rangeHeader(object.range, object.size));
-		return new Response(body, { status: 206, headers });
+
+	async uploadUrl(key: string): Promise<string> {
+		this.checkUploads();
+		return this.signer.sign({ method: "PUT", key });
 	}
-	return new Response(body, { headers });
-};
+
+	downloadUrl(key: string): Promise<string> {
+		return this.signer.sign({ method: "GET", key });
+	}
+
+	workerDownloadUrl(key: string): Promise<string> {
+		return this.workerSigner.sign({ method: "GET", key });
+	}
+
+	async partUploadUrl(key: string, uploadId: string, partNumber: number): Promise<string> {
+		this.checkUploads();
+		return this.signer.sign({ method: "PUT", key, uploadId, partNumber });
+	}
+
+	async createMultipartUpload(key: string): Promise<string> {
+		const upload = await this.multipartBucket().createMultipartUpload(key, {
+			httpMetadata: { contentType: "application/octet-stream" }
+		});
+		return upload.uploadId;
+	}
+
+	async completeMultipartUpload(
+		key: string,
+		uploadId: string,
+		parts: { partNumber: number; etag: string }[]
+	): Promise<void> {
+		await this.multipartBucket().resumeMultipartUpload(key, uploadId).complete(parts);
+	}
+
+	readText(key: string): Promise<string | null> {
+		return this.store.readText(key);
+	}
+
+	deleteKeys(keys: string[]): Promise<void> {
+		return this.store.deleteKeys(keys);
+	}
+}

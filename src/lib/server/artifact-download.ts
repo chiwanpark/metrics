@@ -2,7 +2,7 @@ import { hasObjectKey } from "./artifacts";
 import { authenticate } from "./auth";
 import { getEntityName } from "./config";
 import { getDB } from "./db";
-import { getArtifactsBucket, objectKeyForMd5Hex, serveObject } from "./storage";
+import { objectKeyForMd5Hex, serveArtifactObject } from "./storage";
 
 export const serveArtifactFile = async (
 	request: Request,
@@ -20,5 +20,5 @@ export const serveArtifactFile = async (
 	if (!key || !(await hasObjectKey(db, key))) {
 		return new Response("Not Found", { status: 404 });
 	}
-	return serveObject(getArtifactsBucket(), key, request);
+	return serveArtifactObject(key, request);
 };

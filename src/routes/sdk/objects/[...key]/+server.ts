@@ -1,9 +1,9 @@
 import { getDB } from "#lib/server/db.ts";
 import {
-	getArtifactsBucket,
+	getWorkerUploadBucket,
 	isManifestKey,
 	isObjectKey,
-	serveObject,
+	serveArtifactObject,
 	verifyObjectUrl
 } from "#lib/server/storage.ts";
 import type { RequestHandler } from "./$types";
@@ -34,20 +34,20 @@ export const GET: RequestHandler = async ({ request, params, url }) => {
 	if (!isStorageKey(params.key) || !(await verifyObjectUrl(getDB(), url, "GET", params.key))) {
 		return forbidden();
 	}
-	return serveObject(getArtifactsBucket(), params.key, request);
+	return serveArtifactObject(params.key, request);
 };
 
 export const PUT: RequestHandler = async ({ request, params, url }) => {
 	const key = params.key;
+	const bucket = getWorkerUploadBucket();
 	const target = isStorageKey(key) ? await verifyObjectUrl(getDB(), url, "PUT", key) : null;
-	if (!target) {
+	if (!bucket || !target) {
 		return forbidden();
 	}
 	const body = await readBody(request);
 	if (body === null) {
 		return new Response("Content-Length is required", { status: 411 });
 	}
-	const bucket = getArtifactsBucket();
 	if (target.uploadId !== undefined && target.partNumber !== undefined) {
 		const part = await bucket
 			.resumeMultipartUpload(key, target.uploadId)
