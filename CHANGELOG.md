@@ -2,6 +2,12 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.4.1
+
+### Performance
+
+- Reduce the D1 rows read by charts, lists, and artifact files ([a8f7b0b](https://github.com/chiwanpark/metrics/commit/a8f7b0b89fffe10198fe431d5f499b45ef7c79ad))
+
 ## 0.4.0
 
 ### Added
