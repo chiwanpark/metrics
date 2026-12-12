@@ -2,6 +2,17 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.4.0
+
+### Added
+
+- Compare the charts of runs ([d111734](https://github.com/chiwanpark/metrics/commit/d1117346a5197769648a8e4ff43cc80ce9dfb44a))
+- **Breaking:** Store artifacts in Azure Blob Storage ([ac059d8](https://github.com/chiwanpark/metrics/commit/ac059d84948403d5aa2cde8b17d5cb7cf0cdeb81))
+
+### Performance
+
+- Reduce the D1 rows read by the chart queries ([f87ebd6](https://github.com/chiwanpark/metrics/commit/f87ebd623a00f00549429b75a530f96842335095))
+
 ## 0.3.0
 
 ### Added
