@@ -5,16 +5,34 @@ export type AxisKind = "step" | "runtime";
 
 export type XAxis = "step" | "time";
 
+export const PALETTE = [
+	"#3b82f6",
+	"#ef4444",
+	"#10b981",
+	"#f59e0b",
+	"#8b5cf6",
+	"#ec4899",
+	"#14b8a6",
+	"#f97316",
+	"#6366f1",
+	"#84cc16"
+];
+
+export const MAX_COMPARE_RUNS = PALETTE.length;
+
 export interface ChartLine {
 	key: string;
 	label: string;
 	points: number[][];
+	color?: string;
+	title?: string;
 }
 
 export interface ChartSpec {
 	id: string;
 	title: string;
 	axis: AxisKind;
+	keys: string[];
 	lines: ChartLine[];
 }
 
@@ -28,13 +46,23 @@ const INDEX_SEGMENT = /(?<=^|[./])\d+(?=$|[./])/g;
 
 export const DEFAULT_SECTION = "Charts";
 
+export interface CompareRunData {
+	name: string;
+	label: string;
+	color: string;
+	history: ChartData;
+	events: ChartData;
+}
+
+const parsePoints = (points: string): number[][] => JSON.parse(points) as number[][];
+
 const groupCharts = (data: ChartData, axis: AxisKind): ChartSpec[] => {
 	const groups = new Map<string, ChartLine[]>();
 	for (const series of data.series) {
 		const pattern = series.key.replaceAll(INDEX_SEGMENT, "*");
 		const label = series.key.match(INDEX_SEGMENT)?.join(",") ?? series.key;
 		const lines = groups.get(pattern) ?? [];
-		const points = JSON.parse(series.points) as number[][];
+		const points = parsePoints(series.points);
 		lines.push({ key: series.key, label, points });
 		groups.set(pattern, lines);
 	}
@@ -44,6 +72,7 @@ const groupCharts = (data: ChartData, axis: AxisKind): ChartSpec[] => {
 			id: `${axis}:${pattern}`,
 			title: single ? lines[0].key : pattern,
 			axis,
+			keys: lines.map((line) => line.key),
 			lines: single ? [{ ...lines[0], label: lines[0].key }] : lines
 		};
 	});
@@ -54,9 +83,9 @@ const historySection = (key: string): string => {
 	return slash > 0 ? key.slice(0, slash) : DEFAULT_SECTION;
 };
 
-export const buildSections = (history: ChartData, events: ChartData): ChartSection[] => {
+const toSections = (history: ChartSpec[], system: ChartSpec[]): ChartSection[] => {
 	const sections = new Map<string, ChartSpec[]>();
-	for (const chart of groupCharts(history, "step")) {
+	for (const chart of history) {
 		const title = historySection(chart.title);
 		sections.set(title, [...(sections.get(title) ?? []), chart]);
 	}
@@ -65,12 +94,41 @@ export const buildSections = (history: ChartData, events: ChartData): ChartSecti
 			Number(b === DEFAULT_SECTION) - Number(a === DEFAULT_SECTION) || compareKeys(a, b)
 		)
 		.map(([title, charts]) => ({ title, sync: "history", charts }));
-	const system = groupCharts(events, "runtime");
 	if (system.length > 0) {
 		ordered.push({ title: "System", sync: "events", charts: system });
 	}
 	return ordered;
 };
+
+export const buildSections = (history: ChartData, events: ChartData): ChartSection[] =>
+	toSections(groupCharts(history, "step"), groupCharts(events, "runtime"));
+
+const compareCharts = (
+	runs: CompareRunData[],
+	stream: "history" | "events",
+	axis: AxisKind
+): ChartSpec[] => {
+	const charts = new Map<string, ChartLine[]>();
+	for (const run of runs) {
+		for (const series of run[stream].series) {
+			const lines = charts.get(series.key) ?? [];
+			lines.push({
+				key: run.name,
+				label: run.label,
+				points: parsePoints(series.points),
+				color: run.color,
+				title: run.label === run.name ? run.name : `${run.label} (${run.name})`
+			});
+			charts.set(series.key, lines);
+		}
+	}
+	return [...charts.entries()]
+		.toSorted(([a], [b]) => compareKeys(a, b))
+		.map(([key, lines]) => ({ id: `${axis}:${key}`, title: key, axis, keys: [key], lines }));
+};
+
+export const buildCompareSections = (runs: CompareRunData[]): ChartSection[] =>
+	toSections(compareCharts(runs, "history", "step"), compareCharts(runs, "events", "runtime"));
 
 export const smooth = (values: (number | null)[], weight: number): (number | null)[] => {
 	if (weight <= 0) {

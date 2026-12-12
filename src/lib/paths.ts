@@ -8,6 +8,11 @@ export const projectPath = (entity: string, project: string): string =>
 export const runPath = (entity: string, project: string, run: string): string =>
 	`${projectPath(entity, project)}/runs/${segment(run)}`;
 
+export const comparePath = (entity: string, project: string, runs: string[]): string => {
+	const query = new URLSearchParams(runs.map((run) => ["run", run])).toString();
+	return `${projectPath(entity, project)}/compare${query ? `?${query}` : ""}`;
+};
+
 export const artifactsPath = (entity: string, project: string): string =>
 	`${projectPath(entity, project)}/artifacts`;
 
