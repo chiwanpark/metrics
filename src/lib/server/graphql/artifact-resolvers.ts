@@ -340,7 +340,7 @@ const filesConnection = async (context: Context, artifact: ArtifactRow, args: Fi
 		cursor: encodeCursor(file.name)
 	}));
 	return {
-		totalCount: () => countArtifactFiles(context.db, artifact.id, names),
+		totalCount: () => countArtifactFiles(context.db, artifact, names),
 		pageInfo: {
 			startCursor: edges.at(0)?.cursor ?? null,
 			endCursor: edges.at(-1)?.cursor ?? null,
