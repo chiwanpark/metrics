@@ -32,6 +32,6 @@ export const POST: RequestHandler = async ({ request, params }) => {
 		}
 		throw e;
 	}
-	await recordFileStream(db, run.id, data, new Date().toISOString());
+	await recordFileStream(db, run, data, new Date().toISOString());
 	return json({});
 };
