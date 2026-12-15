@@ -39,6 +39,7 @@
 		formatTick,
 		formatTimeTick,
 		PALETTE,
+		type SeriesRef,
 		smooth,
 		type XAxis
 	} from "../charts";
@@ -47,6 +48,7 @@
 
 	let {
 		chart,
+		pointsOf,
 		sync,
 		xAxis = "step",
 		smoothing = 0,
@@ -56,6 +58,7 @@
 		onzoom
 	}: {
 		chart: ChartSpec;
+		pointsOf: (series: SeriesRef) => number[][] | undefined;
 		sync: string;
 		xAxis?: XAxis;
 		smoothing?: number;
@@ -77,6 +80,18 @@
 		xAxis === "real" ? "time" : xAxis === "wall" ? "runtime" : chart.axis
 	);
 
+	const loaded = $derived(chart.lines.map((line) => pointsOf(line.series)));
+
+	const lineData = $derived(loaded.map((data) => data ?? []));
+
+	const status = $derived(
+		loaded.every((data) => data === undefined)
+			? "Loading…"
+			: lineData.every((data) => data.length === 0)
+			? "No data"
+			: null
+	);
+
 	const xOf = (line: ChartLine, point: number[]): number | null => {
 		if (xAxis === "step") {
 			return typeof point[0] === "number" ? point[0] : null;
@@ -88,7 +103,7 @@
 	};
 
 	const band = $derived(
-		chart.lines.length === 1 && chart.lines[0].points.some((point) => point.length > 3)
+		lineData.length === 1 && lineData[0].some((point) => point.length > 3)
 	);
 
 	const colors = $derived(
@@ -98,8 +113,8 @@
 	const multiple = $derived(showLegend || chart.lines.length > 1);
 
 	const aligned = $derived.by(() => {
-		const lines = chart.lines.map((line) =>
-			line.points.flatMap((point) => {
+		const lines = chart.lines.map((line, i) =>
+			lineData[i].flatMap((point) => {
 				const x = xOf(line, point);
 				return x === null ? [] : [{ x, point }];
 			})
@@ -340,7 +355,12 @@
 			<span class="value" style:color={legend[0].color}>{legend[0].value}</span>
 		{/if}
 	</header>
-	<div class="plot" bind:this={target} style:height="{height}px"></div>
+	<div class="area">
+		<div class="plot" bind:this={target} style:height="{height}px"></div>
+		{#if status}
+			<div class="status">{status}</div>
+		{/if}
+	</div>
 	{#if multiple}
 		<ul class="legend">
 			{#each legend as item (item.key)}
@@ -396,6 +416,20 @@
 
 	.plot {
 		overflow: hidden;
+	}
+
+	.area {
+		position: relative;
+	}
+
+	.status {
+		display: flex;
+		position: absolute;
+		inset: 0;
+		align-items: center;
+		justify-content: center;
+		font-size: 11px;
+		pointer-events: none;
 	}
 
 	.plot :global(.u-select) {

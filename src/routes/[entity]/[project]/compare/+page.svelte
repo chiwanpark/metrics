@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { ChartLoader } from "#lib/chart-loader.svelte.ts";
 	import { buildCompareSections, PALETTE } from "#lib/charts.ts";
 	import ChartBoard from "#lib/components/ChartBoard.svelte";
 	import StateBadge from "#lib/components/StateBadge.svelte";
-	import { artifactsPath, comparePath, projectPath, runPath } from "#lib/paths.ts";
+	import { artifactsPath, chartDataPath, comparePath, projectPath, runPath } from "#lib/paths.ts";
 	import { refreshAll } from "$app/navigation";
 	import type { PageProps } from "./$types";
 
@@ -10,6 +11,7 @@
 
 	let hidden = $state<string[]>([]);
 	let refreshing = $state(false);
+	const loader = new ChartLoader(() => chartDataPath(params.entity, params.project));
 
 	const runs = $derived(
 		data.runs.map((run, i) => ({
@@ -20,9 +22,11 @@
 	);
 	const shownRuns = $derived(runs.filter((run) => !hidden.includes(run.name)));
 	const sections = $derived(buildCompareSections(shownRuns));
-	const stride = $derived(
-		Math.max(1, ...shownRuns.flatMap((run) => [run.history.stride, run.events.stride]))
-	);
+	const stride = $derived(Math.max(1, ...shownRuns.map((run) => loader.stride(run.name))));
+
+	$effect(() => {
+		loader.load(data.runs, sections);
+	});
 
 	const toggle = (name: string) => {
 		hidden = hidden.includes(name) ? hidden.filter((item) => item !== name) : [...hidden, name];
@@ -103,7 +107,13 @@
 			</li>
 		{/each}
 	</ul>
-	<ChartBoard {sections} {stride} showLegend empty="No numeric metrics in the shown runs." />
+	<ChartBoard
+		{sections}
+		{loader}
+		{stride}
+		showLegend
+		empty="No numeric metrics in the shown runs."
+	/>
 {/if}
 
 <style>

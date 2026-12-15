@@ -2,6 +2,9 @@ import { compareKeys } from "../format";
 import { pageCount, type PageQuery } from "../paging";
 import type {
 	ChartData,
+	ChartDataRequest,
+	ChartDataResponse,
+	ChartIndex,
 	ChartSeries,
 	CompareRun,
 	Entry,
@@ -11,6 +14,7 @@ import type {
 	Paged,
 	ProjectSummary,
 	RewindItem,
+	RunChartData,
 	RunListItem,
 	RunMeta
 } from "../types";
@@ -489,44 +493,90 @@ const chunkChartKeys = (
 	return chunks;
 };
 
-const readChartKeys = async (
+const parseKeys = (text: string | null): string[] => {
+	const parsed: unknown = JSON.parse(text ?? "[]");
+	return Array.isArray(parsed) ? parsed.map(String) : [];
+};
+
+const backfillChartKeys = async (
 	db: D1Database,
 	stream: LineStream,
 	runId: number
 ): Promise<string[]> => {
 	const column = KEYS_COLUMN[stream];
+	const backfill = db
+		.prepare(
+			`UPDATE runs SET ${column} = (
+				SELECT json_group_array(DISTINCT j.key)
+				FROM ${LINE_TABLE[stream]} l, json_each(${CHART_DATA}) j
+				WHERE l.run_id = ?1 AND ${CHART_NUMERIC}
+			) WHERE id = ?1 AND ${column} IS NULL`
+		)
+		.bind(runId);
 	const select = db.prepare(`SELECT ${column} AS keys FROM runs WHERE id = ?`).bind(runId);
-	let row = await select.first<{ keys: string | null }>();
-	if (row && row.keys === null) {
-		const backfill = db
-			.prepare(
-				`UPDATE runs SET ${column} = (
-					SELECT json_group_array(DISTINCT j.key)
-					FROM ${LINE_TABLE[stream]} l, json_each(${CHART_DATA}) j
-					WHERE l.run_id = ?1 AND ${CHART_NUMERIC}
-				) WHERE id = ?1 AND ${column} IS NULL`
-			)
-			.bind(runId);
-		const [, selected] = await db.batch<{ keys: string | null }>([backfill, select]);
-		row = selected?.results[0] ?? null;
-	}
-	const parsed: unknown = JSON.parse(row?.keys ?? "[]");
-	return Array.isArray(parsed) ? parsed.map(String) : [];
+	const [, selected] = await db.batch<{ keys: string | null }>([backfill, select]);
+	return parseKeys(selected?.results[0]?.keys ?? null);
 };
 
-export const readChartData = async (
+const chartKeys = (
 	db: D1Database,
 	stream: LineStream,
-	run: Pick<RunMeta, "id" | "historyLineCount" | "eventsLineCount">
+	runId: number,
+	stored: string | null
+): Promise<string[]> =>
+	stored === null ? backfillChartKeys(db, stream, runId) : Promise.resolve(parseKeys(stored));
+
+const firstTimestamp = (
+	table: string,
+	index: string,
+	filter = ""
+) => `(SELECT (${CHART_DATA}) ->> '$._timestamp' FROM ${table} INDEXED BY ${index}
+		WHERE run_id = ?1${filter} ORDER BY line_num LIMIT 1)`;
+
+const CHART_INDEX_SQL = `SELECT history_keys AS history, events_keys AS events,
+	${firstTimestamp("run_history", "run_history_line", " AND rewind_id IS NULL")} AS historyStart,
+	${firstTimestamp("run_events", "run_events_line")} AS eventsStart
+	FROM runs WHERE id = ?1`;
+
+interface ChartIndexRow {
+	history: string | null;
+	events: string | null;
+	historyStart: unknown;
+	eventsStart: unknown;
+}
+
+export const readChartIndex = async (db: D1Database, runId: number): Promise<ChartIndex> => {
+	const row = await db.prepare(CHART_INDEX_SQL).bind(runId).first<ChartIndexRow>();
+	if (!row) {
+		return { history: [], events: [], start: null };
+	}
+	const [history, events] = await Promise.all([
+		chartKeys(db, "history", runId, row.history),
+		chartKeys(db, "events", runId, row.events)
+	]);
+	const starts = [row.historyStart, row.eventsStart].filter(
+		(value): value is number => typeof value === "number" && Number.isFinite(value)
+	);
+	return {
+		history: history.toSorted(compareKeys),
+		events: events.toSorted(compareKeys),
+		start: starts.length > 0 ? Math.min(...starts) : null
+	};
+};
+
+const chartStride = (stream: LineStream, lines: number): number =>
+	Math.max(1, Math.ceil(lines / CHART_POINTS[stream]));
+
+const readChartData = async (
+	db: D1Database,
+	stream: LineStream,
+	run: Pick<RunMeta, "id" | "historyLineCount" | "eventsLineCount">,
+	keys: string[]
 ): Promise<ChartData> => {
 	const lines = stream === "history" ? run.historyLineCount : run.eventsLineCount;
-	const stride = Math.max(1, Math.ceil(lines / CHART_POINTS[stream]));
+	const stride = chartStride(stream, lines);
 	const buckets = Math.max(1, Math.ceil(lines / stride));
-	const chunks = chunkChartKeys(
-		CHART_SPEC[stream],
-		await readChartKeys(db, stream, run.id),
-		buckets
-	);
+	const chunks = chunkChartKeys(CHART_SPEC[stream], keys, buckets);
 	const results = chunks.length === 0
 		? []
 		: await db.batch(
@@ -542,6 +592,70 @@ export const readChartData = async (
 	return {
 		stride,
 		series: series.toSorted((a, b) => compareKeys(a.key, b.key))
+	};
+};
+
+interface ChartRunRow {
+	id: number;
+	name: string;
+	historyLineCount: number;
+	eventsLineCount: number;
+	historyKeys: string | null;
+	eventsKeys: string | null;
+}
+
+const readRequestedChartData = async (
+	db: D1Database,
+	stream: LineStream,
+	run: ChartRunRow,
+	requested: string[]
+): Promise<ChartData> => {
+	if (requested.length === 0) {
+		const lines = stream === "history" ? run.historyLineCount : run.eventsLineCount;
+		return { stride: chartStride(stream, lines), series: [] };
+	}
+	const stored = stream === "history" ? run.historyKeys : run.eventsKeys;
+	const known = new Set(await chartKeys(db, stream, run.id, stored));
+	const keys = [...new Set(requested)].filter((key) => known.has(key));
+	return readChartData(db, stream, run, keys);
+};
+
+export const readRunsChartData = async (
+	db: D1Database,
+	projectName: string,
+	request: ChartDataRequest
+): Promise<ChartDataResponse | null> => {
+	const project = await findProject(db, projectName);
+	if (!project) {
+		return null;
+	}
+	if (request.runs.length === 0) {
+		return { runs: [] };
+	}
+	const { results } = await db
+		.prepare(
+			`SELECT id, name, history_line_count AS historyLineCount,
+				events_line_count AS eventsLineCount, history_keys AS historyKeys,
+				events_keys AS eventsKeys
+			FROM runs WHERE project_id = ? AND name IN (${request.runs.map(() => "?").join(", ")})`
+		)
+		.bind(project.id, ...request.runs.map((run) => run.name))
+		.all<ChartRunRow>();
+	const byName = new Map(results.map((run) => [run.name, run]));
+	const runs = request.runs.flatMap((requested) => {
+		const run = byName.get(requested.name);
+		return run ? [{ run, requested }] : [];
+	});
+	return {
+		runs: await Promise.all(
+			runs.map(async ({ run, requested }): Promise<RunChartData> => {
+				const [history, events] = await Promise.all([
+					readRequestedChartData(db, "history", run, requested.history),
+					readRequestedChartData(db, "events", run, requested.events)
+				]);
+				return { name: run.name, history, events };
+			})
+		)
 	};
 };
 
@@ -567,27 +681,20 @@ export const readCompareRuns = async (
 	const byName = new Map(results.map((run) => [run.name, run]));
 	const runs = names.flatMap((name) => byName.get(name) ?? []);
 	return Promise.all(
-		runs.map(async (run) => {
-			const [history, events] = await Promise.all([
-				readChartData(db, "history", run),
-				readChartData(db, "events", run)
-			]);
-			return {
-				name: run.name,
-				displayName: run.displayName,
-				state: runState(run, now),
-				createdAt: run.createdAt,
-				updatedAt: run.updatedAt,
-				heartbeatAt: run.heartbeatAt,
-				tags: parseTags(run.tags),
-				groupName: run.groupName,
-				jobType: run.jobType,
-				historyLineCount: run.historyLineCount,
-				eventsLineCount: run.eventsLineCount,
-				logLineCount: run.logLineCount,
-				history,
-				events
-			};
-		})
+		runs.map(async (run) => ({
+			name: run.name,
+			displayName: run.displayName,
+			state: runState(run, now),
+			createdAt: run.createdAt,
+			updatedAt: run.updatedAt,
+			heartbeatAt: run.heartbeatAt,
+			tags: parseTags(run.tags),
+			groupName: run.groupName,
+			jobType: run.jobType,
+			historyLineCount: run.historyLineCount,
+			eventsLineCount: run.eventsLineCount,
+			logLineCount: run.logLineCount,
+			charts: await readChartIndex(db, run.id)
+		}))
 	);
 };

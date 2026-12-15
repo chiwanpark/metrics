@@ -70,6 +70,8 @@ export interface Paged<T> {
 	total: number;
 }
 
+export type LineStream = "history" | "events";
+
 export interface ChartSeries {
 	key: string;
 	points: string;
@@ -80,9 +82,32 @@ export interface ChartData {
 	series: ChartSeries[];
 }
 
+export interface ChartIndex {
+	history: string[];
+	events: string[];
+	start: number | null;
+}
+
 export interface CompareRun extends RunListItem {
+	charts: ChartIndex;
+}
+
+export interface ChartDataRequest {
+	runs: {
+		name: string;
+		history: string[];
+		events: string[];
+	}[];
+}
+
+export interface RunChartData {
+	name: string;
 	history: ChartData;
 	events: ChartData;
+}
+
+export interface ChartDataResponse {
+	runs: RunChartData[];
 }
 
 export interface ApiKeyItem {
