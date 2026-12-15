@@ -34,6 +34,7 @@
 	import { onMount, untrack } from "svelte";
 	import type uPlot from "uplot";
 	import {
+		type ChartLine,
 		type ChartSpec,
 		formatTick,
 		formatTimeTick,
@@ -68,8 +69,19 @@
 	let hover: number | null = $state(null);
 	let plot: uPlot | null = null;
 
-	const kind = $derived(xAxis === "time" ? "time" : chart.axis);
-	const xAt = $derived(xAxis === "time" ? 1 : 0);
+	const kind = $derived(
+		xAxis === "real" ? "time" : xAxis === "wall" ? "runtime" : chart.axis
+	);
+
+	const xOf = (line: ChartLine, point: number[]): number | null => {
+		if (xAxis === "step") {
+			return typeof point[0] === "number" ? point[0] : null;
+		}
+		if (typeof point[1] !== "number") {
+			return null;
+		}
+		return xAxis === "wall" ? point[1] - (line.start ?? point[1]) : point[1];
+	};
 
 	const band = $derived(
 		chart.lines.length === 1 && chart.lines[0].points.some((point) => point.length > 3)
@@ -83,16 +95,19 @@
 
 	const aligned = $derived.by(() => {
 		const lines = chart.lines.map((line) =>
-			line.points.filter((point) => typeof point[xAt] === "number")
+			line.points.flatMap((point) => {
+				const x = xOf(line, point);
+				return x === null ? [] : [{ x, point }];
+			})
 		);
-		const xs = [...new Set(lines.flatMap((points) => points.map((point) => point[xAt])))].toSorted(
+		const xs = [...new Set(lines.flatMap((points) => points.map(({ x }) => x)))].toSorted(
 			(a, b) => a - b
 		);
 		const index = new Map(xs.map((x, i) => [x, i]));
-		const column = (points: number[][], at: number) => {
+		const column = (points: { x: number; point: number[] }[], at: number) => {
 			const values: (number | null)[] = Array.from({ length: xs.length }, () => null);
-			for (const point of points) {
-				values[index.get(point[xAt]) ?? 0] = point[at] ?? point[2] ?? null;
+			for (const { x, point } of points) {
+				values[index.get(x) ?? 0] = point[at] ?? point[2] ?? null;
 			}
 			return values;
 		};

@@ -19,7 +19,12 @@
 	const X_AXIS_KEY = "metrics:chart-x-axis";
 	const X_AXES: { value: XAxis; label: string; title: string }[] = [
 		{ value: "step", label: "Step", title: "Steps for metrics, runtime for system metrics" },
-		{ value: "time", label: "Wall time", title: "Wall clock time for all charts" }
+		{
+			value: "wall",
+			label: "Wall time",
+			title: "Wall clock time since the start of the run for all charts"
+		},
+		{ value: "real", label: "Real time", title: "Date and time for all charts" }
 	];
 
 	let filter = $state("");
@@ -27,7 +32,8 @@
 	let xAxis: XAxis = $state("step");
 
 	onMount(() => {
-		xAxis = localStorage.getItem(X_AXIS_KEY) === "time" ? "time" : "step";
+		const stored = localStorage.getItem(X_AXIS_KEY);
+		xAxis = X_AXES.find((option) => option.value === stored)?.value ?? "step";
 	});
 
 	const changeXAxis = (value: XAxis) => {
@@ -92,7 +98,7 @@
 				{#each section.charts as chart (chart.id)}
 					<Chart
 						{chart}
-						sync={xAxis === "time" ? "time" : section.sync}
+						sync={xAxis === "step" ? section.sync : xAxis}
 						{xAxis}
 						{smoothing}
 						{showLegend}

@@ -3,7 +3,7 @@ import type { ChartData } from "./types";
 
 export type AxisKind = "step" | "runtime";
 
-export type XAxis = "step" | "time";
+export type XAxis = "step" | "wall" | "real";
 
 export const PALETTE = [
 	"#3b82f6",
@@ -26,6 +26,7 @@ export interface ChartLine {
 	points: number[][];
 	color?: string;
 	title?: string;
+	start?: number;
 }
 
 export interface ChartSpec {
@@ -54,16 +55,36 @@ export interface CompareRunData {
 	events: ChartData;
 }
 
-const parsePoints = (points: string): number[][] => JSON.parse(points) as number[][];
+interface ParsedSeries {
+	key: string;
+	points: number[][];
+}
 
-const groupCharts = (data: ChartData, axis: AxisKind): ChartSpec[] => {
+const parseSeries = (data: ChartData): ParsedSeries[] =>
+	data.series.map((series) => ({
+		key: series.key,
+		points: JSON.parse(series.points) as number[][]
+	}));
+
+const startTime = (...streams: ParsedSeries[][]): number | undefined => {
+	let start = Infinity;
+	for (const { points } of streams.flat()) {
+		for (const point of points) {
+			if (typeof point[1] === "number" && point[1] < start) {
+				start = point[1];
+			}
+		}
+	}
+	return Number.isFinite(start) ? start : undefined;
+};
+
+const groupCharts = (data: ParsedSeries[], axis: AxisKind, start?: number): ChartSpec[] => {
 	const groups = new Map<string, ChartLine[]>();
-	for (const series of data.series) {
-		const pattern = series.key.replaceAll(INDEX_SEGMENT, "*");
-		const label = series.key.match(INDEX_SEGMENT)?.join(",") ?? series.key;
+	for (const { key, points } of data) {
+		const pattern = key.replaceAll(INDEX_SEGMENT, "*");
+		const label = key.match(INDEX_SEGMENT)?.join(",") ?? key;
 		const lines = groups.get(pattern) ?? [];
-		const points = parsePoints(series.points);
-		lines.push({ key: series.key, label, points });
+		lines.push({ key, label, points, start });
 		groups.set(pattern, lines);
 	}
 	return [...groups.entries()].map(([pattern, lines]) => {
@@ -100,26 +121,42 @@ const toSections = (history: ChartSpec[], system: ChartSpec[]): ChartSection[] =
 	return ordered;
 };
 
-export const buildSections = (history: ChartData, events: ChartData): ChartSection[] =>
-	toSections(groupCharts(history, "step"), groupCharts(events, "runtime"));
+export const buildSections = (history: ChartData, events: ChartData): ChartSection[] => {
+	const historySeries = parseSeries(history);
+	const eventsSeries = parseSeries(events);
+	const start = startTime(historySeries, eventsSeries);
+	return toSections(
+		groupCharts(historySeries, "step", start),
+		groupCharts(eventsSeries, "runtime", start)
+	);
+};
+
+interface ParsedRun {
+	run: CompareRunData;
+	history: ParsedSeries[];
+	events: ParsedSeries[];
+	start?: number;
+}
 
 const compareCharts = (
-	runs: CompareRunData[],
+	runs: ParsedRun[],
 	stream: "history" | "events",
 	axis: AxisKind
 ): ChartSpec[] => {
 	const charts = new Map<string, ChartLine[]>();
-	for (const run of runs) {
-		for (const series of run[stream].series) {
-			const lines = charts.get(series.key) ?? [];
+	for (const parsed of runs) {
+		const { run, start } = parsed;
+		for (const { key, points } of parsed[stream]) {
+			const lines = charts.get(key) ?? [];
 			lines.push({
 				key: run.name,
 				label: run.label,
-				points: parsePoints(series.points),
+				points,
 				color: run.color,
-				title: run.label === run.name ? run.name : `${run.label} (${run.name})`
+				title: run.label === run.name ? run.name : `${run.label} (${run.name})`,
+				start
 			});
-			charts.set(series.key, lines);
+			charts.set(key, lines);
 		}
 	}
 	return [...charts.entries()]
@@ -127,8 +164,17 @@ const compareCharts = (
 		.map(([key, lines]) => ({ id: `${axis}:${key}`, title: key, axis, keys: [key], lines }));
 };
 
-export const buildCompareSections = (runs: CompareRunData[]): ChartSection[] =>
-	toSections(compareCharts(runs, "history", "step"), compareCharts(runs, "events", "runtime"));
+export const buildCompareSections = (runs: CompareRunData[]): ChartSection[] => {
+	const parsed = runs.map((run): ParsedRun => {
+		const history = parseSeries(run.history);
+		const events = parseSeries(run.events);
+		return { run, history, events, start: startTime(history, events) };
+	});
+	return toSections(
+		compareCharts(parsed, "history", "step"),
+		compareCharts(parsed, "events", "runtime")
+	);
+};
 
 export const smooth = (values: (number | null)[], weight: number): (number | null)[] => {
 	if (weight <= 0) {
