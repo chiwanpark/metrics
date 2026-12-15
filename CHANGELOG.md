@@ -2,6 +2,17 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.5.0
+
+### Added
+
+- Plot charts against the wall clock time since the run start ([6ef7af8](https://github.com/chiwanpark/metrics/commit/6ef7af83a9e0b689eed5765c389263a0d5ec4534))
+- Add a button that resets the zoom of the charts ([edb9714](https://github.com/chiwanpark/metrics/commit/edb9714718b86e47f7d293c507ec218c85f5b7ea))
+
+### Performance
+
+- Load the charts of a section only when it is open ([ed779c9](https://github.com/chiwanpark/metrics/commit/ed779c9f5baa0fabfd2108f6fddb5da9cf4ce43f))
+
 ## 0.4.1
 
 ### Performance
