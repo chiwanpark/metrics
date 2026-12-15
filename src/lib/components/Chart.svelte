@@ -51,7 +51,9 @@
 		xAxis = "step",
 		smoothing = 0,
 		height = 150,
-		showLegend = false
+		showLegend = false,
+		resetZoom = 0,
+		onzoom
 	}: {
 		chart: ChartSpec;
 		sync: string;
@@ -59,6 +61,8 @@
 		smoothing?: number;
 		height?: number;
 		showLegend?: boolean;
+		resetZoom?: number;
+		onzoom?: (id: string, zoomed: boolean) => void;
 	} = $props();
 
 	let panel: HTMLElement | undefined = $state();
@@ -237,9 +241,28 @@
 					(u) => {
 						hover = u.cursor.idx ?? null;
 					}
+				],
+				setScale: [
+					(u, key) => {
+						if (key === "x") {
+							onzoom?.(chart.id, isZoomed(u));
+						}
+					}
 				]
 			}
 		};
+	};
+
+	const isZoomed = (u: uPlot): boolean => {
+		const xs = u.data[0];
+		const { min, max } = u.scales.x;
+		if (xs.length === 0 || min === undefined || max === undefined) {
+			return false;
+		}
+		const first = xs[0];
+		const last = xs[xs.length - 1];
+		const epsilon = (last - first) * 1e-9;
+		return min > first + epsilon || max < last - epsilon;
 	};
 
 	const onScheme = () => {
@@ -276,6 +299,7 @@
 		}
 		void theme;
 		const element = target;
+		const id = chart.id;
 		const created = new UPlot(
 			options(element.clientWidth, panel),
 			untrack(() => aligned.data),
@@ -290,12 +314,19 @@
 			resize.disconnect();
 			created.destroy();
 			plot = null;
+			onzoom?.(id, false);
 		};
 	});
 
 	$effect(() => {
 		const data = aligned.data;
 		plot?.setData(data);
+	});
+
+	$effect(() => {
+		if (resetZoom > 0 && plot) {
+			plot.setData(plot.data);
+		}
 	});
 </script>
 

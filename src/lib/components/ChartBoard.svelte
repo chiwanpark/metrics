@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
+	import { SvelteSet } from "svelte/reactivity";
 	import type { ChartSection, XAxis } from "../charts";
 	import { keyMatcher } from "../format";
 	import Chart from "./Chart.svelte";
@@ -30,6 +31,8 @@
 	let filter = $state("");
 	let smoothing = $state(0);
 	let xAxis: XAxis = $state("step");
+	let resetZoom = $state(0);
+	const zoomed = new SvelteSet<string>();
 
 	onMount(() => {
 		const stored = localStorage.getItem(X_AXIS_KEY);
@@ -39,6 +42,14 @@
 	const changeXAxis = (value: XAxis) => {
 		xAxis = value;
 		localStorage.setItem(X_AXIS_KEY, value);
+	};
+
+	const onzoom = (id: string, isZoomed: boolean) => {
+		if (isZoomed) {
+			zoomed.add(id);
+		} else {
+			zoomed.delete(id);
+		}
 	};
 
 	const visible = $derived.by(() => {
@@ -70,6 +81,14 @@
 			</button>
 		{/each}
 	</div>
+	<button
+		type="button"
+		title="Show the whole x-axis range of all charts. Drag on a chart to zoom in, and double-click it to reset its zoom."
+		disabled={zoomed.size === 0}
+		onclick={() => resetZoom++}
+	>
+		Reset zoom
+	</button>
 	<label title="Exponential moving average">
 		Smoothing
 		<input type="range" min="0" max="0.99" step="0.01" bind:value={smoothing} />
@@ -102,6 +121,8 @@
 						{xAxis}
 						{smoothing}
 						{showLegend}
+						{resetZoom}
+						{onzoom}
 					/>
 				{/each}
 			</div>
