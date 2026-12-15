@@ -72,6 +72,8 @@ The Charts tab shows a line chart for each numeric metric, grouped in sections b
 
 The X-axis toggle selects Step, Wall time, or Real time. With Step, the metric charts use `_step` and the system charts use `_runtime`. With Wall time, all charts use the wall clock time since the start of the run: `_timestamp` minus the earliest `_timestamp` of the run's metrics and system metrics, so the runs on the Compare page start at 0. With Real time, all charts use `_timestamp` as a date and time. With Wall time and Real time, the hover position and zoom apply to all charts together. The browser keeps the selection.
 
+Drag across a chart to zoom in on a range of the x-axis. Reset zoom shows the whole range of all charts again; double-clicking a chart also resets its zoom.
+
 To compare runs, select up to 10 runs in the runs table of a project and click Compare. `/<entity>/<project>/compare?run=<run>&run=<run>` shows a chart for each metric and system metric, with a line of a different color for each run, and has the same search, X-axis, and smoothing controls as the Charts tab. Clear the checkbox of a run to hide it in the charts, or click × to remove it from the comparison.
 
 The Logs tab shows the last page of the console output by default and scrolls to the end. Lines from stderr have a red mark, and ANSI colors show as colors. You can search the lines (not case-sensitive), show only stdout or stderr, and hide the timestamps. The browser keeps the timestamp selection.
