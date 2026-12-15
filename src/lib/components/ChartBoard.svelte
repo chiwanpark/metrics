@@ -1,17 +1,20 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { SvelteSet } from "svelte/reactivity";
+	import type { ChartLoader } from "../chart-loader.svelte";
 	import type { ChartSection, XAxis } from "../charts";
 	import { keyMatcher } from "../format";
 	import Chart from "./Chart.svelte";
 
 	let {
 		sections,
+		loader,
 		stride,
 		showLegend = false,
 		empty = "No numeric metrics."
 	}: {
 		sections: ChartSection[];
+		loader: ChartLoader;
 		stride: number;
 		showLegend?: boolean;
 		empty?: string;
@@ -95,6 +98,9 @@
 		<span class="smoothing mono">{smoothing.toFixed(2)}</span>
 	</label>
 	<span class="info muted">
+		{#if loader.error}
+			<span class="error" title={loader.error}>Failed to load charts ·</span>
+		{/if}
 		{shown} / {total} charts
 		{#if stride > 1}
 			<span title="Each point shows the mean of a range of lines. The band shows the min and max.">
@@ -108,24 +114,34 @@
 		<div class="empty">{total === 0 ? empty : "No matching charts."}</div>
 	{/if}
 	{#each visible as section (section.title)}
-		<details open>
+		{@const open = loader.open.has(section.title)}
+		<details
+			{open}
+			ontoggle={(event) => loader.toggle(section.title, event.currentTarget.open)}
+		>
 			<summary>
 				<h2>{section.title}</h2>
 				<span class="muted">{section.charts.length}</span>
+				{#if open && loader.loading(section)}
+					<span class="muted">Loading…</span>
+				{/if}
 			</summary>
-			<div class="grid">
-				{#each section.charts as chart (chart.id)}
-					<Chart
-						{chart}
-						sync={xAxis === "step" ? section.sync : xAxis}
-						{xAxis}
-						{smoothing}
-						{showLegend}
-						{resetZoom}
-						{onzoom}
-					/>
-				{/each}
-			</div>
+			{#if open}
+				<div class="grid">
+					{#each section.charts as chart (chart.id)}
+						<Chart
+							{chart}
+							pointsOf={loader.points}
+							sync={xAxis === "step" ? section.sync : xAxis}
+							{xAxis}
+							{smoothing}
+							{showLegend}
+							{resetZoom}
+							{onzoom}
+						/>
+					{/each}
+				</div>
+			{/if}
 		</details>
 	{/each}
 </div>
@@ -169,6 +185,10 @@
 	.info {
 		margin-left: auto;
 		white-space: nowrap;
+	}
+
+	.error {
+		color: var(--red);
 	}
 
 	.charts {

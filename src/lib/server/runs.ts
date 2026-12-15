@@ -1,3 +1,4 @@
+import type { LineStream } from "../types";
 import { isJsonObject, parseLooseJson } from "./loose-json";
 
 export interface ProjectRow {
@@ -98,7 +99,7 @@ export interface FileStreamData {
 	exitCode: number | null;
 }
 
-export type LineStream = "history" | "events";
+export type { LineStream } from "../types";
 
 interface RunSize {
 	id: number;

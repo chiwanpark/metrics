@@ -13,6 +13,9 @@ export const comparePath = (entity: string, project: string, runs: string[]): st
 	return `${projectPath(entity, project)}/compare${query ? `?${query}` : ""}`;
 };
 
+export const chartDataPath = (entity: string, project: string): string =>
+	`${projectPath(entity, project)}/chart-data`;
+
 export const artifactsPath = (entity: string, project: string): string =>
 	`${projectPath(entity, project)}/artifacts`;
 
