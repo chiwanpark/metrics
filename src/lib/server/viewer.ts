@@ -1,3 +1,4 @@
+import { stripAnsi } from "../ansi";
 import { compareKeys } from "../format";
 import { pageCount, type PageQuery } from "../paging";
 import type {
@@ -364,6 +365,42 @@ export const readLogPage = async (
 		size: query.size,
 		total
 	};
+};
+
+const LOG_TEXT_LINES = 10_000;
+
+const MAX_LOG_TEXT_QUERIES = 40;
+
+const LOG_TEXT_SQL = `SELECT content FROM run_logs WHERE run_id = ?1 AND line_num >= ?2
+	AND line_num < ?3 ORDER BY line_num, segment_id`;
+
+export const streamLogText = (db: D1Database, run: LogRun): ReadableStream<Uint8Array> => {
+	const span = Math.max(LOG_TEXT_LINES, Math.ceil(run.logLineCount / MAX_LOG_TEXT_QUERIES));
+	const encoder = new TextEncoder();
+	let start = 0;
+	return new ReadableStream({
+		async pull(controller) {
+			for (;;) {
+				const last = start + span >= run.logLineCount;
+				const { results } = await db
+					.prepare(LOG_TEXT_SQL)
+					.bind(run.id, start, last ? Number.MAX_SAFE_INTEGER : start + span)
+					.all<{ content: string }>();
+				start += span;
+				const text = results.map((row) => `${stripAnsi(row.content)}\n`).join("");
+				if (text) {
+					controller.enqueue(encoder.encode(text));
+				}
+				if (last) {
+					controller.close();
+					return;
+				}
+				if (text) {
+					return;
+				}
+			}
+		}
+	});
 };
 
 const CHART_POINTS: Record<LineStream, number> = { history: 500, events: 250 };
