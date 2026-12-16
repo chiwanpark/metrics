@@ -1,16 +1,17 @@
 <script lang="ts">
-	import { parseAnsi } from "#lib/ansi.ts";
+	import { parseAnsi, stripAnsi } from "#lib/ansi.ts";
 	import { clock } from "#lib/clock.svelte.ts";
 	import Pager from "#lib/components/Pager.svelte";
 	import { formatDateTime } from "#lib/format.ts";
 	import { PAGE_SIZES, withParams } from "#lib/paging.ts";
+	import { runPath } from "#lib/paths.ts";
 	import type { LogStream } from "#lib/types.ts";
 	import { goto } from "$app/navigation";
 	import { page as current } from "$app/state";
 	import { onMount } from "svelte";
 	import type { PageProps } from "./$types";
 
-	let { data }: PageProps = $props();
+	let { data, params }: PageProps = $props();
 
 	const TIMESTAMPS_KEY = "metrics:log-timestamps";
 	const STREAMS: { value: LogStream; label: string }[] = [
@@ -18,18 +19,31 @@
 		{ value: "stdout", label: "stdout" },
 		{ value: "stderr", label: "stderr" }
 	];
+	const COPY_LABELS = {
+		page: { idle: "Copy", busy: "Copying…", done: "Copied", failed: "Copy failed" },
+		all: { idle: "Copy all", busy: "Copying…", done: "Copied", failed: "Copy failed" }
+	};
+
+	type CopyTarget = keyof typeof COPY_LABELS;
+	type CopyStatus = "busy" | "done" | "failed";
 
 	let wrap: HTMLDivElement | undefined = $state();
 	let showTimestamps = $state(true);
 	let search = $state("");
+	let copying = $state<{ target: CopyTarget; status: CopyStatus } | null>(null);
+	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const logs = $derived(data.logs);
 	const segments = $derived(new Set(logs.items.map((line) => line.segmentId)).size > 1);
 	const labels = $derived(logs.items.some((line) => line.label !== ""));
 	const filtered = $derived(data.stream !== "all" || data.search !== "");
+	const downloadHref = $derived(
+		`${runPath(params.entity, params.project, params.run)}/logs/download`
+	);
 
 	onMount(() => {
 		showTimestamps = localStorage.getItem(TIMESTAMPS_KEY) !== "0";
+		return () => clearTimeout(copyTimer);
 	});
 
 	$effect(() => {
@@ -43,8 +57,8 @@
 		}
 	});
 
-	const navigate = (params: Record<string, string | number | null>) =>
-		goto(withParams(current.url, params), { reset: false });
+	const navigate = (query: Record<string, string | number | null>) =>
+		goto(withParams(current.url, query), { reset: false });
 
 	const submitSearch = (event: SubmitEvent) => {
 		event.preventDefault();
@@ -65,6 +79,44 @@
 		const size = Number((event.currentTarget as HTMLSelectElement).value);
 		const page = data.tail ? null : Math.floor(((logs.page - 1) * logs.size) / size) + 1;
 		void navigate({ size, page });
+	};
+
+	const copyLabel = (target: CopyTarget): string =>
+		COPY_LABELS[target][copying?.target === target ? copying.status : "idle"];
+
+	const fetchAllLogs = async (): Promise<Blob> => {
+		const response = await fetch(downloadHref);
+		if (!response.ok) {
+			throw new Error(`Failed to fetch the logs: ${response.status}`);
+		}
+		return new Blob([await response.text()], { type: "text/plain" });
+	};
+
+	const writeClipboard = async (target: CopyTarget): Promise<void> => {
+		if (target === "page") {
+			await navigator.clipboard.writeText(
+				logs.items.map((line) => `${stripAnsi(line.content)}\n`).join("")
+			);
+		} else if (typeof ClipboardItem !== "undefined") {
+			await navigator.clipboard.write([new ClipboardItem({ "text/plain": fetchAllLogs() })]);
+		} else {
+			await navigator.clipboard.writeText(await (await fetchAllLogs()).text());
+		}
+	};
+
+	const copy = async (target: CopyTarget) => {
+		clearTimeout(copyTimer);
+		copying = { target, status: "busy" };
+		let status: CopyStatus;
+		try {
+			await writeClipboard(target);
+			status = "done";
+		} catch (error) {
+			console.error(error);
+			status = "failed";
+		}
+		copying = { target, status };
+		copyTimer = setTimeout(() => (copying = null), 2000);
 	};
 
 	const formatTimestamp = (value: string | null): { text: string; title: string } => {
@@ -96,6 +148,27 @@
 		<input type="checkbox" checked={showTimestamps} onchange={changeTimestamps} />
 		Timestamps
 	</label>
+	<span class="actions">
+		<button
+			type="button"
+			title="Copy the lines on this page"
+			disabled={logs.items.length === 0 || copying?.status === "busy"}
+			onclick={() => copy("page")}
+		>
+			{copyLabel("page")}
+		</button>
+		<button
+			type="button"
+			title="Copy all lines of the run"
+			disabled={data.run.logLineCount === 0 || copying?.status === "busy"}
+			onclick={() => copy("all")}
+		>
+			{copyLabel("all")}
+		</button>
+		<a class="button" href={downloadHref} download title="Download all lines of the run">
+			Download
+		</a>
+	</span>
 	<select aria-label="Lines per page" value={logs.size} onchange={changeSize}>
 		{#each PAGE_SIZES as size (size)}
 			<option value={size}>{size} / page</option>
@@ -144,6 +217,12 @@
 <style>
 	.search {
 		display: contents;
+	}
+
+	.actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
 	}
 
 	.log-wrap {

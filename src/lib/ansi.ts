@@ -92,6 +92,8 @@ const toCss = (style: AnsiStyle): string =>
 		style.underline && "text-decoration: underline"
 	].filter(Boolean).join("; ");
 
+export const stripAnsi = (text: string): string => text.replace(ESCAPE, "");
+
 export const parseAnsi = (text: string): AnsiSpan[] => {
 	const spans: AnsiSpan[] = [];
 	let style = plain();
