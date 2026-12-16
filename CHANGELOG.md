@@ -2,6 +2,14 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.6.0
+
+### Added
+
+- Download and copy the logs of a run ([b4a5f4a](https://github.com/chiwanpark/metrics/commit/b4a5f4a08446263285308d75ea13620cf708b8a2))
+- Limit Ctrl+A to the log lines after a click in the log panel ([36d6b32](https://github.com/chiwanpark/metrics/commit/36d6b327c7f3e0836e39a4d4af5df5491c93a0a4))
+- Edit the tags and summary of a run, and delete several of its artifacts ([8e9b252](https://github.com/chiwanpark/metrics/commit/8e9b252d7f901c7042f92fe22e734f28690a83dc))
+
 ## 0.5.0
 
 ### Added
