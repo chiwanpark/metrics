@@ -8,6 +8,9 @@
 		action,
 		confirmLabel,
 		confirmText = null,
+		pendingLabel = "Deleting…",
+		danger = true,
+		wide = false,
 		onDone,
 		children,
 		fields
@@ -17,6 +20,9 @@
 		action: string;
 		confirmLabel: string;
 		confirmText?: string | null;
+		pendingLabel?: string;
+		danger?: boolean;
+		wide?: boolean;
 		onDone?: () => void;
 		children: Snippet;
 		fields?: Snippet;
@@ -45,6 +51,7 @@
 
 <dialog
 	bind:this={dialog}
+	class:wide
 	onclose={() => (open = false)}
 	oncancel={(e) => pending && e.preventDefault()}
 >
@@ -84,8 +91,8 @@
 		{/if}
 		<div class="buttons">
 			<button type="button" onclick={() => (open = false)} disabled={pending}>Cancel</button>
-			<button type="submit" class="danger" disabled={pending || !confirmed}>
-				{pending ? "Deleting…" : confirmLabel}
+			<button type="submit" class={danger ? "danger" : "primary"} disabled={pending || !confirmed}>
+				{pending ? pendingLabel : confirmLabel}
 			</button>
 		</div>
 	</form>
@@ -99,6 +106,10 @@
 		border-radius: 6px;
 		background: var(--bg);
 		color: var(--fg);
+	}
+
+	dialog.wide {
+		width: min(40rem, calc(100vw - 32px));
 	}
 
 	dialog::backdrop {
@@ -157,5 +168,15 @@
 
 	.danger:hover:not(:disabled) {
 		background: color-mix(in srgb, var(--red) 85%, black);
+	}
+
+	.primary {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--bg);
+	}
+
+	.primary:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--accent) 85%, black);
 	}
 </style>

@@ -1,5 +1,5 @@
+import { isJsonObject, parseLooseJson } from "../loose-json";
 import type { LineStream } from "../types";
-import { isJsonObject, parseLooseJson } from "./loose-json";
 
 export interface ProjectRow {
 	id: number;

@@ -1,4 +1,4 @@
-import { isJsonObject, parseLooseJson } from "./loose-json";
+import { isJsonObject, parseLooseJson } from "../loose-json";
 import type { FileStreamData, LineChunk, LogChunk, LogLine } from "./runs";
 
 const HISTORY_FILE = "wandb-history.jsonl";

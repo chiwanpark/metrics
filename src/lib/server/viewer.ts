@@ -1,4 +1,5 @@
 import { compareKeys } from "../format";
+import { isJsonObject, parseJsonWithNonFinite } from "../loose-json";
 import { pageCount, type PageQuery } from "../paging";
 import type {
 	ChartData,
@@ -12,13 +13,13 @@ import type {
 	LogRow,
 	LogStream,
 	Paged,
+	PathEntry,
 	ProjectSummary,
 	RewindItem,
 	RunChartData,
 	RunListItem,
 	RunMeta
 } from "../types";
-import { isJsonObject, parseJsonWithNonFinite } from "./loose-json";
 import {
 	findProject,
 	findRun,
@@ -58,7 +59,7 @@ type LogRun = Pick<RunMeta, "id" | "logLineCount">;
 export interface RunDetails {
 	run: RunMeta;
 	config: Entry[];
-	summary: Entry[];
+	summary: PathEntry[];
 }
 
 const parseTags = (tags: string): string[] => {
@@ -82,21 +83,27 @@ export const parseObject = (text: string | null): Record<string, unknown> => {
 	}
 };
 
-const flatten = (value: unknown, key: string, out: Entry[]): void => {
-	if (isJsonObject(value) && !("_type" in value) && Object.keys(value).length > 0) {
+const flatten = (value: unknown, path: string[], out: PathEntry[]): void => {
+	if (
+		isJsonObject(value)
+		&& (path.length === 0 || (!("_type" in value) && Object.keys(value).length > 0))
+	) {
 		for (const [childKey, child] of Object.entries(value)) {
-			flatten(child, key ? `${key}.${childKey}` : childKey, out);
+			flatten(child, [...path, childKey], out);
 		}
 		return;
 	}
-	out.push([key, value]);
+	out.push([path.join("."), value, path]);
 };
 
-export const toEntries = (object: Record<string, unknown>): Entry[] => {
-	const entries: Entry[] = [];
-	flatten(object, "", entries);
+export const toPathEntries = (object: Record<string, unknown>): PathEntry[] => {
+	const entries: PathEntry[] = [];
+	flatten(object, [], entries);
 	return entries.toSorted(([a], [b]) => compareKeys(a, b));
 };
+
+export const toEntries = (object: Record<string, unknown>): Entry[] =>
+	toPathEntries(object).map(([key, value]): Entry => [key, value]);
 
 const unwrapConfig = (config: Record<string, unknown>): Record<string, unknown> =>
 	Object.fromEntries(
@@ -229,7 +236,7 @@ export const readRunDetails = async (
 	return {
 		run: toRunMeta(run, rewinds.results, now),
 		config: toEntries(unwrapConfig(parseObject(run.config))),
-		summary: toEntries(parseObject(run.summaryMetrics))
+		summary: toPathEntries(parseObject(run.summaryMetrics))
 	};
 };
 

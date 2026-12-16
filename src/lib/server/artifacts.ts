@@ -1,6 +1,6 @@
+import { isJsonObject } from "../loose-json";
 import { UserError } from "./errors";
 import { fromGlobalId } from "./global-id";
-import { isJsonObject } from "./loose-json";
 import { ensureProject, RUN_SELECT, type RunRow } from "./runs";
 import { type ArtifactStorage, objectKeyForDigest } from "./storage";
 
@@ -152,6 +152,7 @@ const MAX_NAME_LENGTH = 128;
 const LATEST_ALIAS = "latest";
 const MAX_JSON_PARAM_BYTES = 1_900_000;
 const FILE_DELETE_CHUNK = 50_000;
+const ARTIFACT_DELETE_GROUP = 100;
 
 const encoder = new TextEncoder();
 
@@ -927,48 +928,50 @@ export const updateCollection = async (
 		.run();
 };
 
-const deleteOneArtifact = async (
+const deleteArtifactGroup = async (
 	db: D1Database,
 	storage: ArtifactStorage,
-	artifactId: number
+	artifactIds: number[]
 ): Promise<void> => {
-	const row = await db
-		.prepare("SELECT manifest_key AS manifestKey FROM artifacts WHERE id = ?")
-		.bind(artifactId)
-		.first<{ manifestKey: string | null }>();
-	if (!row) {
-		return;
-	}
-	const { results } = await db
-		.prepare(
-			`SELECT DISTINCT f.object_key AS objectKey FROM artifact_files f
-			WHERE f.artifact_id = ?1 AND f.object_key IS NOT NULL
-				AND NOT EXISTS (
-					SELECT 1 FROM artifact_files g
-					WHERE g.object_key = f.object_key AND g.artifact_id <> ?1
-				)`
-		)
-		.bind(artifactId)
-		.all<{ objectKey: string }>();
+	const ids = JSON.stringify(artifactIds);
+	const [manifests, objects] = await db.batch<{ key: string }>([
+		db
+			.prepare(
+				`SELECT manifest_key AS key FROM artifacts
+				WHERE id IN (SELECT value FROM json_each(?1)) AND manifest_key IS NOT NULL`
+			)
+			.bind(ids),
+		db
+			.prepare(
+				`SELECT DISTINCT f.object_key AS key FROM artifact_files f
+				WHERE f.artifact_id IN (SELECT value FROM json_each(?1)) AND f.object_key IS NOT NULL
+					AND NOT EXISTS (
+						SELECT 1 FROM artifact_files g
+						WHERE g.object_key = f.object_key
+							AND g.artifact_id NOT IN (SELECT value FROM json_each(?1))
+					)`
+			)
+			.bind(ids)
+	]);
 	for (;;) {
 		const result = await db
 			.prepare(
-				`DELETE FROM artifact_files WHERE artifact_id = ?1 AND name IN (
-					SELECT name FROM artifact_files WHERE artifact_id = ?1 LIMIT ?2
+				`DELETE FROM artifact_files WHERE (artifact_id, name) IN (
+					SELECT artifact_id, name FROM artifact_files
+					WHERE artifact_id IN (SELECT value FROM json_each(?1)) LIMIT ?2
 				)`
 			)
-			.bind(artifactId, FILE_DELETE_CHUNK)
+			.bind(ids, FILE_DELETE_CHUNK)
 			.run();
 		if (result.meta.changes < FILE_DELETE_CHUNK) {
 			break;
 		}
 	}
-	await db.prepare("DELETE FROM artifacts WHERE id = ?").bind(artifactId).run();
-	const keys = results.map((result) => result.objectKey);
-	if (row.manifestKey) {
-		keys.push(row.manifestKey);
-	}
-	await storage.deleteKeys(keys);
+	await db
+		.prepare("DELETE FROM artifacts WHERE id IN (SELECT value FROM json_each(?))")
+		.bind(ids)
+		.run();
+	await storage.deleteKeys([...objects.results, ...manifests.results].map((row) => row.key));
 };
 
 export const deleteArtifacts = async (
@@ -976,17 +979,17 @@ export const deleteArtifacts = async (
 	storage: ArtifactStorage,
 	artifactIds: number[]
 ): Promise<void> => {
-	for (const artifactId of artifactIds) {
-		await deleteOneArtifact(db, storage, artifactId);
+	for (let start = 0; start < artifactIds.length; start += ARTIFACT_DELETE_GROUP) {
+		await deleteArtifactGroup(db, storage, artifactIds.slice(start, start + ARTIFACT_DELETE_GROUP));
 	}
 };
 
-export const repairLatestAlias = async (
+const repairLatestAliasStatement = (
 	db: D1Database,
 	collectionId: number,
 	now: string
-): Promise<void> => {
-	await db
+): D1PreparedStatement =>
+	db
 		.prepare(
 			`INSERT INTO artifact_aliases (collection_id, alias, artifact_id, created_at)
 			SELECT collection_id, ?2, id, ?3 FROM artifacts
@@ -994,8 +997,14 @@ export const repairLatestAlias = async (
 			ORDER BY version_index DESC LIMIT 1
 			ON CONFLICT (collection_id, alias) DO NOTHING`
 		)
-		.bind(collectionId, LATEST_ALIAS, now)
-		.run();
+		.bind(collectionId, LATEST_ALIAS, now);
+
+export const repairLatestAlias = async (
+	db: D1Database,
+	collectionId: number,
+	now: string
+): Promise<void> => {
+	await repairLatestAliasStatement(db, collectionId, now).run();
 };
 
 const selectIds = async (db: D1Database, sql: string, param: number): Promise<number[]> => {
@@ -1020,6 +1029,28 @@ export const deleteArtifactVersions = async (
 	await deleteArtifacts(db, storage, results.map((row) => row.id));
 	if (results.length > 0) {
 		await repairLatestAlias(db, collectionId, now);
+	}
+	return results.length;
+};
+
+export const deleteRunArtifactVersions = async (
+	db: D1Database,
+	storage: ArtifactStorage,
+	runId: number,
+	artifactIds: number[],
+	now: string
+): Promise<number> => {
+	const { results } = await db
+		.prepare(
+			`SELECT id, collection_id AS collectionId FROM artifacts
+			WHERE run_id = ? AND id IN (SELECT value FROM json_each(?))`
+		)
+		.bind(runId, JSON.stringify(artifactIds))
+		.all<{ id: number; collectionId: number }>();
+	await deleteArtifacts(db, storage, results.map((row) => row.id));
+	const collections = [...new Set(results.map((row) => row.collectionId))];
+	if (collections.length > 0) {
+		await db.batch(collections.map((id) => repairLatestAliasStatement(db, id, now)));
 	}
 	return results.length;
 };

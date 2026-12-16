@@ -5,6 +5,7 @@ const NON_FINITE_VALUES: Record<string, number> = {
 	NaN
 };
 const NON_FINITE_MARK = "\u0000non-finite:";
+const NON_FINITE_STRING = /"\\u0000non-finite:(-Infinity|Infinity|NaN)"/g;
 
 const replaceNonFinite = (text: string, replace: (token: string) => string): string => {
 	const parts: string[] = [];
@@ -52,6 +53,14 @@ export const parseJsonWithNonFinite = (text: string): unknown =>
 				? NON_FINITE_VALUES[value.slice(NON_FINITE_MARK.length)]
 				: value
 	);
+
+export const stringifyWithNonFinite = (value: unknown, space?: number): string =>
+	JSON.stringify(
+		value,
+		(_key, item: unknown) =>
+			typeof item === "number" && !Number.isFinite(item) ? NON_FINITE_MARK + String(item) : item,
+		space
+	).replace(NON_FINITE_STRING, "$1");
 
 export const isJsonObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
