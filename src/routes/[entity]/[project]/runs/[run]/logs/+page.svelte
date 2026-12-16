@@ -30,6 +30,7 @@
 	let wrap: HTMLDivElement | undefined = $state();
 	let showTimestamps = $state(true);
 	let search = $state("");
+	let selectingLines = false;
 	let copying = $state<{ target: CopyTarget; status: CopyStatus } | null>(null);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -119,6 +120,27 @@
 		copyTimer = setTimeout(() => (copying = null), 2000);
 	};
 
+	const trackPointer = (event: PointerEvent) => {
+		selectingLines = !!wrap && event.target instanceof Node && wrap.contains(event.target);
+	};
+
+	const selectAllLines = (event: KeyboardEvent) => {
+		const modifier = event.ctrlKey || event.metaKey;
+		if (!modifier || event.altKey || event.shiftKey || event.key.toLowerCase() !== "a") {
+			return;
+		}
+		const target = event.target;
+		if (!wrap || !selectingLines || (target !== document.body && !wrap.contains(target as Node))) {
+			return;
+		}
+		event.preventDefault();
+		const range = document.createRange();
+		range.selectNodeContents(wrap.firstElementChild ?? wrap);
+		const selection = getSelection();
+		selection?.removeAllRanges();
+		selection?.addRange(range);
+	};
+
 	const formatTimestamp = (value: string | null): { text: string; title: string } => {
 		if (value === null) {
 			return { text: "", title: "" };
@@ -129,6 +151,8 @@
 			: { text: formatDateTime(date, clock.local), title: date.toISOString() };
 	};
 </script>
+
+<svelte:document onpointerdown={trackPointer} onkeydown={selectAllLines} />
 
 <div class="toolbar">
 	<form class="search" role="search" onsubmit={submitSearch}>
