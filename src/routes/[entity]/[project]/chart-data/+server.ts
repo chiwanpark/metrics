@@ -1,7 +1,7 @@
 import { MAX_COMPARE_RUNS } from "#lib/charts.ts";
+import { isJsonObject } from "#lib/loose-json.ts";
 import { getEntityName } from "#lib/server/config.ts";
 import { getDB } from "#lib/server/db.ts";
-import { isJsonObject } from "#lib/server/loose-json.ts";
 import { readRunsChartData } from "#lib/server/viewer.ts";
 import type { ChartDataRequest } from "#lib/types.ts";
 import { error, json } from "@sveltejs/kit";

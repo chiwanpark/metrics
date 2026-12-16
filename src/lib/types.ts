@@ -1,5 +1,7 @@
 export type Entry = [key: string, value: unknown];
 
+export type PathEntry = [key: string, value: unknown, path: string[]];
+
 export interface ProjectSummary {
 	name: string;
 	createdAt: string;

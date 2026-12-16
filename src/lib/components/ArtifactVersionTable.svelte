@@ -11,7 +11,8 @@
 		project,
 		showType = true,
 		showRun = true,
-		selection
+		selection,
+		selectKey = (item) => item.versionIndex
 	}: {
 		items: ArtifactVersionItem[];
 		entity: string;
@@ -19,6 +20,7 @@
 		showType?: boolean;
 		showRun?: boolean;
 		selection?: Selection<number>;
+		selectKey?: (item: ArtifactVersionItem) => number;
 	} = $props();
 </script>
 
@@ -67,7 +69,7 @@
 							<input
 								type="checkbox"
 								aria-label="Select {label}"
-								value={item.versionIndex}
+								value={selectKey(item)}
 								bind:group={selection.selected}
 							/>
 							<a {href}>{label}</a>
