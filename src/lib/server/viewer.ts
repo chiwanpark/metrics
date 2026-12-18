@@ -11,7 +11,9 @@ import type {
 	CompareRun,
 	Entry,
 	LineRow,
+	LogPage,
 	LogRow,
+	LogSegment,
 	LogStream,
 	Paged,
 	PathEntry,
@@ -53,9 +55,10 @@ export interface LogQuery {
 	size: number;
 	stream: LogStream;
 	search: string;
+	segment: number | null;
 }
 
-type LogRun = Pick<RunMeta, "id" | "logLineCount">;
+type LogRun = Pick<RunMeta, "id">;
 
 export interface RunDetails {
 	run: RunMeta;
@@ -327,50 +330,156 @@ const logFilter = (query: LogQuery): { sql: string; params: string[] } => {
 	return { sql: conditions.map((condition) => ` AND ${condition}`).join(""), params };
 };
 
+const LOG_SEGMENTS_SQL = `WITH RECURSIVE s (id) AS (
+		SELECT (SELECT segment_id FROM run_logs WHERE run_id = ?1 ORDER BY segment_id LIMIT 1)
+		UNION ALL
+		SELECT (
+			SELECT segment_id FROM run_logs WHERE run_id = ?1 AND segment_id > s.id
+			ORDER BY segment_id LIMIT 1
+		) FROM s WHERE s.id IS NOT NULL
+	)
+	SELECT id AS segmentId,
+		(SELECT MIN(line_num) FROM run_logs WHERE run_id = ?1 AND segment_id = s.id) AS firstLine,
+		(SELECT MAX(line_num) FROM run_logs WHERE run_id = ?1 AND segment_id = s.id) AS lastLine,
+		(
+			SELECT timestamp FROM run_logs WHERE run_id = ?1 AND segment_id = s.id
+			ORDER BY line_num LIMIT 1
+		) AS startedAt
+	FROM s WHERE id IS NOT NULL`;
+
+interface LogSegmentRow {
+	segmentId: string;
+	firstLine: number;
+	lastLine: number;
+	startedAt: string | null;
+}
+
+const compareSegments = (a: LogSegmentRow, b: LogSegmentRow): number =>
+	a.firstLine - b.firstLine
+	|| (a.startedAt ?? "").localeCompare(b.startedAt ?? "")
+	|| a.segmentId.localeCompare(b.segmentId);
+
+export const listLogSegments = async (db: D1Database, runId: number): Promise<LogSegment[]> => {
+	const { results } = await db.prepare(LOG_SEGMENTS_SQL).bind(runId).all<LogSegmentRow>();
+	return results.toSorted(compareSegments).map((row, index) => ({
+		index: index + 1,
+		segmentId: row.segmentId,
+		firstLine: row.firstLine,
+		lineCount: row.lastLine - row.firstLine + 1,
+		startedAt: toUtcTimestamp(row.startedAt)
+	}));
+};
+
+interface LogSlice {
+	segment: LogSegment;
+	total: number;
+	start: number;
+	limit: number;
+}
+
+const sliceLogPage = (
+	segments: { segment: LogSegment; total: number }[],
+	start: number,
+	size: number
+): LogSlice[] => {
+	const slices: LogSlice[] = [];
+	let offset = 0;
+	for (const { segment, total } of segments) {
+		const from = Math.max(start - offset, 0);
+		const to = Math.min(start + size - offset, total);
+		if (from < to) {
+			slices.push({ segment, total, start: from, limit: to - from });
+		}
+		offset += total;
+	}
+	return slices;
+};
+
+const countLogLines = async (
+	db: D1Database,
+	runId: number,
+	segments: LogSegment[],
+	filter: { sql: string; params: string[] }
+): Promise<{ segment: LogSegment; total: number }[]> => {
+	if (!filter.sql) {
+		return segments.map((segment) => ({ segment, total: segment.lineCount }));
+	}
+	const only = segments.length === 1 ? " AND segment_id = ?" : "";
+	const { results } = await db
+		.prepare(
+			`SELECT segment_id AS segmentId, COUNT(*) AS total FROM run_logs
+			WHERE run_id = ?${only}${filter.sql} GROUP BY segment_id`
+		)
+		.bind(runId, ...(only ? [segments[0].segmentId] : []), ...filter.params)
+		.all<{ segmentId: string; total: number }>();
+	const totals = new Map(results.map((row) => [row.segmentId, row.total]));
+	return segments.map((segment) => ({ segment, total: totals.get(segment.segmentId) ?? 0 }));
+};
+
+const sliceStatement = (
+	db: D1Database,
+	runId: number,
+	slice: LogSlice,
+	filter: { sql: string; params: string[] }
+): { statement: D1PreparedStatement; reversed: boolean } => {
+	const { segment } = slice;
+	if (!filter.sql) {
+		const first = segment.firstLine + slice.start;
+		return {
+			statement: db
+				.prepare(
+					`${LOG_SELECT} WHERE run_id = ? AND segment_id = ? AND line_num >= ? AND line_num < ?
+					ORDER BY line_num`
+				)
+				.bind(runId, segment.segmentId, first, first + slice.limit),
+			reversed: false
+		};
+	}
+	const window = pageWindow(slice.start, slice.limit, slice.total);
+	const order = window.reversed ? "DESC" : "ASC";
+	return {
+		statement: db
+			.prepare(
+				`${LOG_SELECT} WHERE run_id = ? AND segment_id = ?${filter.sql}
+				ORDER BY line_num ${order} LIMIT ? OFFSET ?`
+			)
+			.bind(runId, segment.segmentId, ...filter.params, window.limit, window.offset),
+		reversed: window.reversed
+	};
+};
+
 export const readLogPage = async (
 	db: D1Database,
 	run: LogRun,
 	query: LogQuery
-): Promise<Paged<LogRow>> => {
+): Promise<LogPage> => {
+	const segments = await listLogSegments(db, run.id);
+	const selected = segments.find((segment) => segment.index === query.segment) ?? null;
 	const filter = logFilter(query);
-	let total = run.logLineCount;
-	if (filter.sql) {
-		const counted = await db
-			.prepare(`SELECT COUNT(*) AS total FROM run_logs WHERE run_id = ?${filter.sql}`)
-			.bind(run.id, ...filter.params)
-			.first<{ total: number }>();
-		total = counted?.total ?? 0;
-	}
+	const counts = await countLogLines(db, run.id, selected ? [selected] : segments, filter);
+	const total = counts.reduce((sum, count) => sum + count.total, 0);
 	const pages = pageCount(total, query.size);
 	const page = Math.min(query.page ?? pages, pages);
-	const start = (page - 1) * query.size;
-	const window = filter.sql
-		? pageWindow(start, query.size, total)
-		: { reversed: false, limit: query.size, offset: start };
-	const order = window.reversed ? "DESC" : "ASC";
-	const statement = filter.sql
-		? db
-			.prepare(
-				`${LOG_SELECT} WHERE run_id = ?${filter.sql}
-				ORDER BY line_num ${order}, segment_id ${order} LIMIT ? OFFSET ?`
-			)
-			.bind(run.id, ...filter.params, window.limit, window.offset)
-		: db
-			.prepare(
-				`${LOG_SELECT} WHERE run_id = ? AND line_num >= ? AND line_num < ?
-				ORDER BY line_num, segment_id`
-			)
-			.bind(run.id, start, start + query.size);
-	const { results } = await statement.all<LogRow>();
+	const slices = sliceLogPage(counts, (page - 1) * query.size, query.size);
+	const statements = slices.map((slice) => sliceStatement(db, run.id, slice, filter));
+	const results = statements.length > 0
+		? await db.batch<LogRow>(statements.map((item) => item.statement))
+		: [];
+	const rows = results.flatMap((result, index) =>
+		statements[index].reversed ? result.results.toReversed() : result.results
+	);
 	return {
-		items: inPageOrder(window, results).map((row) => ({
+		items: rows.map((row) => ({
 			...row,
 			timestamp: toUtcTimestamp(row.timestamp)
 		})),
 		page,
 		pages,
 		size: query.size,
-		total
+		total,
+		segments,
+		segment: selected?.index ?? null,
+		startsSegment: slices[0]?.start === 0
 	};
 };
 
@@ -378,31 +487,41 @@ const LOG_TEXT_LINES = 10_000;
 
 const MAX_LOG_TEXT_QUERIES = 40;
 
-const LOG_TEXT_SQL = `SELECT content FROM run_logs WHERE run_id = ?1 AND line_num >= ?2
-	AND line_num < ?3 ORDER BY line_num, segment_id`;
+const NO_LOG_FILTER = { sql: "", params: [] };
+
+const logTextChunks = async (db: D1Database, runId: number): Promise<LogSlice[][]> => {
+	const segments = await listLogSegments(db, runId);
+	const counts = segments.map((segment) => ({ segment, total: segment.lineCount }));
+	const total = counts.reduce((sum, count) => sum + count.total, 0);
+	const span = Math.max(LOG_TEXT_LINES, Math.ceil(total / MAX_LOG_TEXT_QUERIES));
+	const chunks: LogSlice[][] = [];
+	for (let start = 0; start < total; start += span) {
+		chunks.push(sliceLogPage(counts, start, span));
+	}
+	return chunks;
+};
 
 export const streamLogText = (db: D1Database, run: LogRun): ReadableStream<Uint8Array> => {
-	const span = Math.max(LOG_TEXT_LINES, Math.ceil(run.logLineCount / MAX_LOG_TEXT_QUERIES));
 	const encoder = new TextEncoder();
-	let start = 0;
+	let chunks: LogSlice[][] | null = null;
 	return new ReadableStream({
 		async pull(controller) {
+			chunks ??= await logTextChunks(db, run.id);
 			for (;;) {
-				const last = start + span >= run.logLineCount;
-				const { results } = await db
-					.prepare(LOG_TEXT_SQL)
-					.bind(run.id, start, last ? Number.MAX_SAFE_INTEGER : start + span)
-					.all<{ content: string }>();
-				start += span;
-				const text = results.map((row) => `${stripAnsi(row.content)}\n`).join("");
-				if (text) {
-					controller.enqueue(encoder.encode(text));
-				}
-				if (last) {
+				const slices = chunks.shift();
+				if (!slices) {
 					controller.close();
 					return;
 				}
+				const results = await db.batch<LogRow>(
+					slices.map((slice) => sliceStatement(db, run.id, slice, NO_LOG_FILTER).statement)
+				);
+				const text = results
+					.flatMap((result) => result.results)
+					.map((row) => `${stripAnsi(row.content)}\n`)
+					.join("");
 				if (text) {
+					controller.enqueue(encoder.encode(text));
 					return;
 				}
 			}

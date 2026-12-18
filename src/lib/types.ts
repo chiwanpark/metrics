@@ -64,6 +64,20 @@ export interface LogRow {
 	content: string;
 }
 
+export interface LogSegment {
+	index: number;
+	segmentId: string;
+	firstLine: number;
+	lineCount: number;
+	startedAt: string | null;
+}
+
+export interface LogPage extends Paged<LogRow> {
+	segments: LogSegment[];
+	segment: number | null;
+	startsSegment: boolean;
+}
+
 export interface Paged<T> {
 	items: T[];
 	page: number;
