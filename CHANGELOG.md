@@ -2,6 +2,12 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.6.1
+
+### Fixed
+
+- Show the log lines of each segment of a resumed run in order ([e9bb6fe](https://github.com/chiwanpark/metrics/commit/e9bb6feddb1a62312a59a5d444de5e4a816da408))
+
 ## 0.6.0
 
 ### Added
