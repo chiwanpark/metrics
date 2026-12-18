@@ -5,7 +5,7 @@
 	import { formatDateTime } from "#lib/format.ts";
 	import { PAGE_SIZES, withParams } from "#lib/paging.ts";
 	import { runPath } from "#lib/paths.ts";
-	import type { LogStream } from "#lib/types.ts";
+	import type { LogSegment, LogStream } from "#lib/types.ts";
 	import { goto } from "$app/navigation";
 	import { page as current } from "$app/state";
 	import { onMount } from "svelte";
@@ -35,9 +35,14 @@
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const logs = $derived(data.logs);
-	const segments = $derived(new Set(logs.items.map((line) => line.segmentId)).size > 1);
+	const segmentsById = $derived(
+		new Map(logs.segments.map((segment) => [segment.segmentId, segment]))
+	);
+	const showSegments = $derived(logs.segments.length > 1 || logs.segment !== null);
+	const dividers = $derived(logs.segments.length > 1 && logs.segment === null);
 	const labels = $derived(logs.items.some((line) => line.label !== ""));
-	const filtered = $derived(data.stream !== "all" || data.search !== "");
+	const filtered = $derived(data.stream !== "all" || data.search !== "" || logs.segment !== null);
+	const columns = $derived(2 + (showTimestamps ? 1 : 0) + (labels ? 1 : 0));
 	const downloadHref = $derived(
 		`${runPath(params.entity, params.project, params.run)}/logs/download`
 	);
@@ -69,6 +74,11 @@
 	const changeStream = (event: Event) => {
 		const value = (event.currentTarget as HTMLSelectElement).value;
 		void navigate({ stream: value === "all" ? null : value, page: null });
+	};
+
+	const changeSegment = (event: Event) => {
+		const value = (event.currentTarget as HTMLSelectElement).value;
+		void navigate({ segment: value || null, page: null });
 	};
 
 	const changeTimestamps = (event: Event) => {
@@ -150,6 +160,23 @@
 			? { text: value, title: value }
 			: { text: formatDateTime(date, clock.local), title: date.toISOString() };
 	};
+
+	const segmentName = (segment: LogSegment): string =>
+		segment.index === 1 ? "Initial run" : `Resume ${segment.index - 1}`;
+
+	const segmentLabel = (segment: LogSegment): string => {
+		const started = formatTimestamp(segment.startedAt).text;
+		return started ? `${segmentName(segment)} · ${started}` : segmentName(segment);
+	};
+
+	const startsSegment = (index: number): boolean => {
+		if (!dividers) {
+			return false;
+		}
+		return index === 0
+			? logs.startsSegment
+			: logs.items[index - 1].segmentId !== logs.items[index].segmentId;
+	};
 </script>
 
 <svelte:document onpointerdown={trackPointer} onkeydown={selectAllLines} />
@@ -168,6 +195,16 @@
 			<option value={stream.value}>{stream.label}</option>
 		{/each}
 	</select>
+	{#if showSegments}
+		<select aria-label="Segment" value={logs.segment ?? ""} onchange={changeSegment}>
+			<option value="">All segments</option>
+			{#each logs.segments as segment (segment.segmentId)}
+				<option value={String(segment.index)} title={segment.segmentId}>
+					{segmentLabel(segment)}
+				</option>
+			{/each}
+		</select>
+	{/if}
 	<label>
 		<input type="checkbox" checked={showTimestamps} onchange={changeTimestamps} />
 		Timestamps
@@ -213,15 +250,18 @@
 	{:else}
 		<table class="log mono">
 			<tbody>
-				{#each logs.items as line (`${line.segmentId}:${line.lineNum}`)}
+				{#each logs.items as line, index (`${line.segmentId}:${line.lineNum}`)}
 					{@const time = formatTimestamp(line.timestamp)}
+					{@const segment = segmentsById.get(line.segmentId)}
+					{#if segment && startsSegment(index)}
+						<tr class="divider">
+							<td colspan={columns} title={segment.segmentId}>{segmentLabel(segment)}</td>
+						</tr>
+					{/if}
 					<tr class:stderr={line.level === "error"}>
 						<td class="num">{line.lineNum + 1}</td>
 						{#if showTimestamps}
 							<td class="time" title={time.title || undefined}>{time.text}</td>
-						{/if}
-						{#if segments}
-							<td class="meta" title={line.segmentId}>{line.segmentId.slice(0, 8)}</td>
 						{/if}
 						{#if labels}
 							<td class="meta" title={line.label}>{line.label}</td>
@@ -269,6 +309,18 @@
 
 	.log tr:hover > td {
 		background: var(--bg-hover);
+	}
+
+	.log tr.divider > td {
+		padding: 4px 8px;
+		border-top: 1px solid var(--border);
+		border-bottom: 1px solid var(--border);
+		background: var(--bg);
+		color: var(--fg-muted);
+	}
+
+	.log tr.divider:first-child > td {
+		border-top: none;
 	}
 
 	.num {
