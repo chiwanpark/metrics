@@ -2,6 +2,12 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.7.0
+
+### Added
+
+- Replace the default Svelte favicon with a loss curve icon ([8c8af91](https://github.com/chiwanpark/metrics/commit/8c8af911b814c5ad9ca4425213a404c34f45468a))
+
 ## 0.6.1
 
 ### Fixed
