@@ -554,8 +554,9 @@ const CHART_NUMERIC = `j.type IN ('integer', 'real') AND abs(j.value) < 1e308
 
 interface ChartSpec {
 	lines: (values: string) => string;
-	point: (value: string) => string;
-	fixedAggregates: number;
+	fixedAggregates: string[];
+	aggregates: (value: string, index: number) => string;
+	point: (index: number) => string;
 	keyAggregates: number;
 }
 
@@ -567,16 +568,15 @@ const CHART_SPEC: Record<LineStream, ChartSpec> = {
 				WHERE run_id = ?1 AND ${CHART_RANGE} AND rewind_id IS NULL
 				LIMIT -1
 			) LIMIT -1`,
-		point: (value) => {
-			const x = `MIN(CASE WHEN ${value} IS NOT NULL THEN step END)`;
-			return `CASE WHEN ${x} IS NULL THEN NULL
-				WHEN MIN(${value}) < MAX(${value})
-				THEN json_array(${x}, MIN(t), ${roundSql(`AVG(${value})`)},
-					${roundSql(`MIN(${value})`)}, ${roundSql(`MAX(${value})`)})
-				ELSE json_array(${x}, MIN(t), ${roundSql(`AVG(${value})`)}) END`;
-		},
-		fixedAggregates: 1,
-		keyAggregates: 4
+		fixedAggregates: ["MIN(t) AS t"],
+		aggregates: (value, i) => `MIN(CASE WHEN ${value} IS NOT NULL THEN step END) AS x${i},
+				MIN(${value}) AS lo${i}, MAX(${value}) AS hi${i}, AVG(${value}) AS avg${i}`,
+		keyAggregates: 4,
+		point: (i) => `CASE WHEN x${i} IS NULL THEN NULL
+				WHEN lo${i} < hi${i}
+				THEN json_array(x${i}, t, ${roundSql(`avg${i}`)},
+					${roundSql(`lo${i}`)}, ${roundSql(`hi${i}`)})
+				ELSE json_array(x${i}, t, ${roundSql(`avg${i}`)}) END`
 	},
 	events: {
 		lines: (values) => `SELECT d ->> '$._runtime' AS x, d ->> '$._timestamp' AS t, ${values}
@@ -585,10 +585,11 @@ const CHART_SPEC: Record<LineStream, ChartSpec> = {
 				WHERE run_id = ?1 AND ${CHART_RANGE}
 				LIMIT -1
 			) LIMIT -1`,
-		point: (value) => `CASE WHEN MIN(x) IS NOT NULL AND AVG(${value}) IS NOT NULL
-				THEN json_array(MIN(x), MIN(t), ${roundSql(`AVG(${value})`)}) END`,
-		fixedAggregates: 2,
-		keyAggregates: 1
+		fixedAggregates: ["MIN(x) AS x", "MIN(t) AS t"],
+		aggregates: (value, i) => `AVG(${value}) AS avg${i}`,
+		keyAggregates: 1,
+		point: (i) => `CASE WHEN x IS NOT NULL AND avg${i} IS NOT NULL
+				THEN json_array(x, t, ${roundSql(`avg${i}`)}) END`
 	}
 };
 
@@ -601,13 +602,19 @@ const chartNumber = (column: string): string => {
 
 const chartSql = (spec: ChartSpec, values: string[], buckets: number): string => {
 	const columns = values.map((value, i) => `${value} AS c${i}`).join(",\n");
-	const points = values.map((_, i) => spec.point(chartNumber(`c${i}`))).join(",\n");
+	const aggregates = [
+		...spec.fixedAggregates,
+		...values.map((_, i) => spec.aggregates(chartNumber(`c${i}`), i))
+	].join(",\n");
+	const points = values.map((_, i) => spec.point(i)).join(",\n");
 	const outputs = values
 		.map((_, i) => `group_concat(r ->> '$[${i}]', ',') AS s${i}`)
 		.join(", ");
 	const rows = Array.from({ length: buckets }, (_, i) => `(${i})`).join(",");
 	return `SELECT ${outputs} FROM (
-		SELECT (SELECT json_array(${points}) FROM (${spec.lines(columns)})) AS r
+		SELECT (SELECT json_array(${points}) FROM (
+			SELECT ${aggregates} FROM (${spec.lines(columns)})
+		)) AS r
 		FROM (VALUES ${rows}) AS b
 		LIMIT -1
 	)`;
@@ -623,7 +630,7 @@ const chunkChartKeys = (
 	const baseBytes = sqlBytes([]);
 	const keyBytes = sqlBytes(["", ""]) - sqlBytes([""]) + CHART_INDEX_SQL_BYTES;
 	const maxKeys = Math.min(
-		Math.floor((MAX_CHART_AGGREGATES - spec.fixedAggregates) / spec.keyAggregates),
+		Math.floor((MAX_CHART_AGGREGATES - spec.fixedAggregates.length) / spec.keyAggregates),
 		MAX_CHART_COLUMNS - CHART_LINE_COLUMNS
 	);
 	const chunks: { keys: string[]; sql: string }[] = [];
