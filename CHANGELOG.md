@@ -2,6 +2,12 @@
 
 All notable changes to metrics are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org). While metrics is on 0.x, a minor version may include breaking changes.
 
+## 0.7.1
+
+### Fixed
+
+- Load chart sections with many metrics ([8e8a062](https://github.com/chiwanpark/metrics/commit/8e8a0626bf4f89ff863c7757aeda455815dee7f8))
+
 ## 0.7.0
 
 ### Added
